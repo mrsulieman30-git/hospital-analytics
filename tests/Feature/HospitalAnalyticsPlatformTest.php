@@ -4,8 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\DailyReport;
 use App\Models\DepartmentForm;
+use App\Models\HospitalSetting;
 use App\Models\User;
+use App\Services\AnalyticsKpiService;
 use App\Services\CrossDepartmentAuditService;
+use App\Services\CutoffComplianceService;
+use App\Services\LabInventoryCatalogService;
+use App\Services\ReportEditHistoryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -524,7 +529,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
             if ($dept === 'reception') {
                 $response->assertSee('Section A — Patient Registration &amp; Reception Footfall Throughput', false);
                 $response->assertSee('Section B — Physician Outpatient Clinic Queue &amp; Consultations', false);
-                $response->assertSee('Section C — Front Desk Operational Delays, Incidents &amp; Support Requests', false);
+                $response->assertSee('Section C — Operational Bottlenecks, Incidents &amp; Departmental Refunds', false);
             } elseif ($dept === 'pharmacy') {
                 $response->assertSee('Section A — Prescription Volume &amp; Dispensing (Pharmacy Footfall)', false);
                 $response->assertSee('Section C — Root Causes for Unserved Prescriptions', false);
@@ -587,5 +592,1393 @@ class HospitalAnalyticsPlatformTest extends TestCase
             'entity_id' => $report->id,
             'department' => 'laboratory',
         ]);
+    }
+
+    public function test_pharmacy_urgent_logistics_uses_custom_autofocus_modal_instead_of_browser_prompt(): void
+    {
+        $pharmacyUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
+        $response = $this->actingAs($pharmacyUser)->get('/reports/create?department=pharmacy');
+
+        $response->assertStatus(200);
+        $response->assertSee('customEntryTitle');
+        $response->assertSee('x-ref="customEntryInput"', false);
+        $response->assertSee('@keydown.enter.prevent="saveCustomEntry()"', false);
+        $response->assertSee('smartFilterDrugs');
+        $response->assertSee('x-ref="searchInput"', false);
+        $response->assertDontSee('prompt(', false);
+    }
+
+    public function test_custom_pharmacy_stockout_and_near_expiry_drugs_persist_to_dropdown_options(): void
+    {
+        $pharmacyUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
+
+        // 1. Direct AJAX endpoint auto-capitalizes first letter and avoids case-insensitive duplicates
+        $res1 = $this->actingAs($pharmacyUser)->postJson(route('reports.pharmacy.dropdown-options'), [
+            'type' => 'stockout_drugs',
+            'value' => 'acetic acid treatment',
+        ]);
+        $res1->assertOk()->assertJson(['success' => true, 'value' => 'Acetic acid treatment']);
+
+        $resDup = $this->actingAs($pharmacyUser)->postJson(route('reports.pharmacy.dropdown-options'), [
+            'type' => 'stockout_drugs',
+            'value' => 'ACETIC ACID TREATMENT',
+        ]);
+        $resDup->assertOk();
+
+        $pharmacyForm = DepartmentForm::forSlug('pharmacy');
+        $this->assertContains('Acetic acid treatment', $pharmacyForm->dropdown_options['stockout_drugs']);
+        $this->assertCount(1, array_filter(
+            $pharmacyForm->dropdown_options['stockout_drugs'],
+            fn (string $d): bool => mb_strtolower($d) === 'acetic acid treatment'
+        ));
+
+        // 2. Submitting a pharmacy report also auto-merges any new inventory drugs into DepartmentForm
+        $this->actingAs($pharmacyUser)->post(route('reports.store'), [
+            'department' => 'pharmacy',
+            'form_code' => 'ANL-PHM-01',
+            'report_date' => '2026-11-28',
+            'shift' => 'Morning',
+            'status' => 'draft',
+            'form_data' => [
+                'section_a' => ['total_served_rx' => 10, 'total_unserved_patients' => 1],
+                'section_e_inventory' => [
+                    'out_of_stock_drugs' => ['Custom Stockout Med X'],
+                    'near_expiry_drugs' => ['Custom Near Expiry Med Y'],
+                ],
+            ],
+        ])->assertRedirect();
+
+        $pharmacyForm->refresh();
+        $this->assertContains('Custom Stockout Med X', $pharmacyForm->dropdown_options['stockout_drugs']);
+        $this->assertContains('Custom Near Expiry Med Y', $pharmacyForm->dropdown_options['near_expiry_drugs']);
+
+        // 3. Other department supervisors cannot modify pharmacy dropdown options
+        $erUser = User::factory()->create(['department' => 'emergency', 'role' => 'department_supervisor']);
+        $this->actingAs($erUser)->postJson(route('reports.pharmacy.dropdown-options'), [
+            'type' => 'stockout_drugs',
+            'value' => 'Unauthorized Med',
+        ])->assertStatus(403);
+    }
+
+    public function test_admin_can_update_hospital_bed_capacity_and_manage_department_crud_lists(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+
+        // 1. Update hospital active bed capacity from Hospital Settings
+        $hospitalRes = $this->actingAs($admin)->put(route('settings.hospital.update'), [
+            'hospital_name' => 'Kaafi Hospitals',
+            'tagline' => 'Specialized Hospital',
+            'primary_color' => '#124E78',
+            'secondary_color' => '#1E293B',
+            'accent_color' => '#C81D25',
+            'currency' => '$',
+            'submission_deadline' => '08:30',
+            'active_beds_capacity' => 85,
+        ]);
+        $hospitalRes->assertRedirect();
+
+        $dashboard = $this->actingAs($admin)->get(route('dashboard'));
+        $dashboard->assertOk()->assertSee('85 beds');
+
+        $ipdCreate = $this->actingAs($admin)->get(route('reports.create', ['department' => 'inpatient', 'date' => '2026-11-29']));
+        $ipdCreate->assertOk()->assertSee('activeBeds: 85');
+
+        // 2. Department Settings edit page uses interactive CRUD list inputs (no comma-separated textareas)
+        $pharmacyDept = DepartmentForm::forSlug('pharmacy');
+        $editView = $this->actingAs($admin)->get(route('settings.forms.edit', $pharmacyDept));
+        $editView->assertOk();
+        $editView->assertSee("dropdown_options[' + listKey + '][]", false);
+        $editView->assertDontSee('<textarea', false);
+
+        // 3. Updating Inpatient department via CRUD arrays & bed capacity works end-to-end
+        $ipdDept = DepartmentForm::forSlug('inpatient');
+        $this->actingAs($admin)->put(route('settings.forms.update', $ipdDept), [
+            'name_en' => 'Inpatient Wards (IPD)',
+            'form_code' => 'ANL-IPD-03',
+            'is_active' => '1',
+            'active_beds_capacity' => 92,
+            'cadence' => '24_hour_daily',
+            'dropdown_options' => [
+                'rooms' => ['Room 101', 'Room 102', 'ICU Bed 1'],
+            ],
+            'new_option_key' => 'wards_list',
+            'new_option_items' => ['Surgical Ward', 'Medical Ward'],
+        ])->assertRedirect(route('settings.forms.index'));
+
+        $ipdDept->refresh();
+        $this->assertSame('Inpatient Wards (IPD)', $ipdDept->name_en);
+        $this->assertSame(['Room 101', 'Room 102', 'ICU Bed 1'], $ipdDept->dropdown_options['rooms']);
+        $this->assertSame(['Surgical Ward', 'Medical Ward'], $ipdDept->dropdown_options['wards_list']);
+        $this->assertSame(92, HospitalSetting::current()->extra_metadata['active_beds_capacity']);
+    }
+
+    public function test_laboratory_inventory_catalog_autofill_settings_and_custom_persistence(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+        $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
+
+        // 1. Catalog service exposes all 6 required categories, required brands, and auto-categorization
+        $catalogData = LabInventoryCatalogService::getContext(DepartmentForm::forSlug('laboratory'));
+        foreach (['Hematology', 'Clinical Chemistry', 'Microbiology', 'Hormones', 'Serology', 'Consumable'] as $cat) {
+            $this->assertContains($cat, $catalogData['categories']);
+        }
+        foreach (['Mindray', 'Getein', 'Finecare', 'Topcheck', 'Spinreact'] as $brand) {
+            $this->assertContains($brand, $catalogData['brands']);
+        }
+        $this->assertGreaterThanOrEqual(70, count($catalogData['catalog']));
+        $this->assertSame('Hormones', LabInventoryCatalogService::inferCategory('Finecare Plus TSH Kit'));
+        $this->assertSame('Hematology', LabInventoryCatalogService::inferCategory('Mindray BC5000 CBC Diluent 20L'));
+        $this->assertSame('Consumable', LabInventoryCatalogService::inferCategory('Vacutainer K2-EDTA Purple Top Tubes'));
+
+        // 2. Admin Settings page for laboratory exposes brands, categories & suppliers CRUD lists
+        $labDept = DepartmentForm::forSlug('laboratory');
+        $settingsView = $this->actingAs($admin)->get(route('settings.forms.edit', $labDept));
+        $settingsView->assertOk();
+        $settingsView->assertSee('Mindray');
+        $settingsView->assertSee('Topcheck');
+        $settingsView->assertSee('Spinreact');
+        $settingsView->assertSee('Clinical Chemistry');
+
+        // 3. Lab dropdown option endpoint auto-capitalizes, persists, deduplicates, and enforces department auth
+        $brandRes = $this->actingAs($labUser)->postJson(route('reports.lab.dropdown-options'), [
+            'type' => 'brands',
+            'value' => 'biomerieux diagnostics',
+        ]);
+        $brandRes->assertOk()->assertJson([
+            'success' => true,
+            'value' => 'Biomerieux diagnostics',
+        ]);
+
+        $dupRes = $this->actingAs($labUser)->postJson(route('reports.lab.dropdown-options'), [
+            'type' => 'brands',
+            'value' => 'BIOMERIEUX DIAGNOSTICS',
+        ]);
+        $dupRes->assertOk();
+
+        $labDept->refresh();
+        $this->assertContains('Biomerieux diagnostics', $labDept->dropdown_options['brands']);
+        $this->assertCount(1, array_filter(
+            $labDept->dropdown_options['brands'],
+            fn (string $b): bool => mb_strtolower($b) === 'biomerieux diagnostics'
+        ));
+
+        $pharmacyUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
+        $this->actingAs($pharmacyUser)->postJson(route('reports.lab.dropdown-options'), [
+            'type' => 'brands',
+            'value' => 'Unauthorized Brand',
+        ])->assertStatus(403);
+
+        // 4. Saving a lab report syncs custom options and feeds historical auto-fill into subsequent lab reports
+        $this->actingAs($labUser)->post(route('reports.store'), [
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => '2026-11-28',
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a_volume' => ['total_patients' => 12, 'total_tests' => 28],
+                'section_g_inventory_supplies' => [
+                    'received_items' => [
+                        [
+                            'item_name' => 'Glucose HK Liquid Kit',
+                            'category' => 'Clinical Chemistry',
+                            'brand' => 'Topcheck',
+                            'quantity' => 6,
+                            'unit' => 'Kit',
+                            'lot_number' => 'LOT-GLU-991',
+                            'expiry_date' => '2027-08-31',
+                            'storage_condition' => 'Cold Chain (2°C - 8°C)',
+                            'supplier_name' => 'Horn of Africa Diagnostic Distributors',
+                            'supplier_representative' => 'Hassan Warsame',
+                            'invoice_po_ref' => 'INV-LAB-2026-77',
+                            'acceptance_status' => 'Accepted & Stocked',
+                        ],
+                    ],
+                ],
+            ],
+        ])->assertRedirect();
+
+        $labDept->refresh();
+        $this->assertContains('Glucose HK Liquid Kit', $labDept->dropdown_options['inventory_items']);
+        $this->assertContains('Topcheck', $labDept->dropdown_options['brands']);
+
+        $nextDayCreate = $this->actingAs($labUser)->get(route('reports.create', ['department' => 'laboratory', 'date' => '2026-11-29']));
+        $nextDayCreate->assertOk();
+        $nextDayCreate->assertSee('Glucose HK Liquid Kit');
+        $nextDayCreate->assertSee('Hassan Warsame');
+        $nextDayCreate->assertSee('INV-LAB-2026-77');
+        $nextDayCreate->assertSee('openSupplyComposer()', false);
+        $nextDayCreate->assertSee('Add Received Supply');
+        $nextDayCreate->assertSee('Save & Add to List', false);
+        $nextDayCreate->assertSee('toggleHandoverTag(');
+        $nextDayCreate->assertSee('selectIncomingStaff(');
+        $nextDayCreate->assertSee('selectManagerPreset(');
+        $nextDayCreate->assertSee('addIncompletePreset(');
+        $nextDayCreate->assertSee('addEquipmentPreset(');
+    }
+
+    public function test_reception_redesign_section_a_outside_auto_consults_bottlenecks_and_refunds(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+        $recUser = User::factory()->create(['department' => 'reception', 'role' => 'department_supervisor']);
+
+        // 1. Reception form shows updated doctors, New OPD + Outside (no Follow-up, ER walkin, or Pharmacy walkin)
+        $createRes = $this->actingAs($recUser)->get(route('reports.create', ['department' => 'reception', 'date' => '2026-11-28']));
+        $createRes->assertOk();
+        $createRes->assertSee('Dr. Ahmed');
+        $createRes->assertSee('Dr. Abdilqafar');
+        $createRes->assertSee('Dr. M. Salih');
+        $createRes->assertDontSee('Dr. Safiyo');
+        $createRes->assertDontSee('Dr. Hatem');
+        $createRes->assertDontSee('Dr. Jama');
+        $createRes->assertSee('1. New OPD Registration');
+        $createRes->assertSee('2. Outside');
+        $createRes->assertDontSee('Follow-Up OPD Visits');
+        $createRes->assertDontSee('Emergency Walk-Ins Routed to E.R');
+        $createRes->assertDontSee('Direct Lab / Pharmacy Walk-In Tickets');
+        $createRes->assertSee('Circumcision');
+
+        // 2. Reception dropdown API persists custom categories/reasons and forbids non-reception staff
+        $this->actingAs($recUser)->postJson(route('reports.reception.dropdown-options'), [
+            'type' => 'outside_categories',
+            'value' => 'ecg screening',
+        ])->assertOk()->assertJson([
+            'success' => true,
+            'value' => 'Ecg screening',
+        ]);
+
+        $this->actingAs($recUser)->postJson(route('reports.reception.dropdown-options'), [
+            'type' => 'refund_reasons',
+            'value' => 'patient traveled early',
+        ])->assertOk()->assertJson([
+            'success' => true,
+            'value' => 'Patient traveled early',
+        ]);
+
+        $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
+        $this->actingAs($labUser)->postJson(route('reports.reception.dropdown-options'), [
+            'type' => 'outside_categories',
+            'value' => 'Unauthorized',
+        ])->assertStatus(403);
+
+        // Added Outside category is immediately present on Reception form & Settings
+        $reloadedCreate = $this->actingAs($recUser)->get(route('reports.create', ['department' => 'reception', 'date' => '2026-11-29']));
+        $reloadedCreate->assertOk()->assertSee('Ecg screening');
+
+        // 3. Submit reports across previous & current periods to verify bottleneck recurrence & trend direction
+        $prevDate = now()->subDays(9)->toDateString();
+        $curDate1 = now()->subDays(2)->toDateString();
+        $curDate2 = now()->subDay()->toDateString();
+
+        // Previous period: 1 printer outage, 1 waiting bottleneck
+        $this->actingAs($recUser)->post(route('reports.store'), [
+            'department' => 'reception',
+            'form_code' => 'ANL-REC-05',
+            'report_date' => $prevDate,
+            'shift' => 'Full Day',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['new_opd_registrations' => 20, 'outside_walkins' => 5, 'total_footfall' => 25],
+                'section_b_doctors' => [
+                    ['doctor' => 'Dr. Ahmed', 'booked' => 10, 'noshow' => 2, 'completed' => 8],
+                ],
+                'section_c' => [
+                    'bottlenecks' => ['Thermal ticket / receipt printer malfunction', 'Power / UPS interruption at front desk'],
+                    'refunds' => [],
+                ],
+            ],
+        ])->assertRedirect();
+
+        // Current period Day 1 & Day 2: 2x printer malfunction (increasing!), 0 power (decreasing!), multi-reason refunds
+        foreach ([$curDate1, $curDate2] as $idx => $d) {
+            $this->actingAs($recUser)->post(route('reports.store'), [
+                'department' => 'reception',
+                'form_code' => 'ANL-REC-05',
+                'report_date' => $d,
+                'shift' => 'Full Day',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a' => [
+                        'new_opd_registrations' => 30,
+                        'outside_walkins' => 12,
+                        'total_footfall' => 42,
+                        'outside_breakdown' => [
+                            ['category' => 'Lab', 'count' => 5],
+                            ['category' => 'X-ray', 'count' => 3],
+                            ['category' => 'Circumcision', 'count' => 1],
+                            ['category' => 'Ultrasound', 'count' => 2],
+                            ['category' => 'Ecg screening', 'count' => 1],
+                        ],
+                    ],
+                    'section_b_doctors' => [
+                        [
+                            'doctor' => 'Dr. Abdilqafar',
+                            'booked' => 15,
+                            'noshow' => 3,
+                            'completed' => 12,
+                            'cancellation_reasons' => [
+                                ['reason' => 'Long waiting time', 'count' => 2],
+                                ['reason' => 'Personal / family issues', 'count' => 1],
+                            ],
+                        ],
+                    ],
+                    'section_c' => [
+                        'bottlenecks' => ['Thermal ticket / receipt printer malfunction'],
+                        'refunds' => [
+                            ['department' => 'Lab', 'reason' => 'Service or test unavailable today', 'count' => 2],
+                            ['department' => 'Lab', 'reason' => 'Duplicate payment / billing error', 'count' => 1],
+                            ['department' => 'Ultrasound', 'reason' => 'Equipment or machine downtime', 'count' => 1],
+                        ],
+                        'total_refunds' => 4,
+                    ],
+                ],
+            ])->assertRedirect();
+        }
+
+        // Verify KPI service recurrence & increasing/decreasing bottleneck comparison
+        $kpiService = app(AnalyticsKpiService::class);
+        $metrics = $kpiService->getMetricsForPeriod(now()->subDays(6)->toDateString(), now()->toDateString());
+        $this->assertSame(84, $metrics['reception']['total_footfall']);
+        $this->assertSame(24, $metrics['reception']['outside_walkins']);
+        $this->assertSame(2, $metrics['reception']['outside_breakdown']['Ecg screening']);
+        $this->assertSame(24, $metrics['reception']['total_consultations']);
+        $this->assertSame(8, $metrics['reception']['total_refunds']);
+        $this->assertSame(6, $metrics['reception']['refunds_by_department']['Lab']['count']);
+
+        $trendsByIssue = collect($metrics['reception']['bottlenecks'])->keyBy('issue');
+        $this->assertSame('increasing', $trendsByIssue['Thermal ticket / receipt printer malfunction']['trend']);
+        $this->assertTrue($trendsByIssue['Thermal ticket / receipt printer malfunction']['is_recurring']);
+        $this->assertSame('decreasing', $trendsByIssue['Power / UPS interruption at front desk']['trend']);
+
+        // Verify modernized show, print, download, and dashboard render cleanly
+        $latestRecReport = DailyReport::where('department', 'reception')->latest('id')->first();
+        $this->actingAs($admin)->get(route('reports.show', $latestRecReport))
+            ->assertOk()
+            ->assertSee('Outside Walk-Ins')
+            ->assertSee('Personal / family issues')
+            ->assertSee('Service or test unavailable today');
+
+        $this->actingAs($admin)->get(route('reports.print', $latestRecReport))
+            ->assertOk()
+            ->assertSee('Section C — Operational Bottlenecks, Incidents &amp; Departmental Refunds', false)
+            ->assertSee('Equipment or machine downtime');
+
+        $this->actingAs($recUser)->get(route('dashboard', ['filter' => '7_days']))
+            ->assertOk()
+            ->assertSee('Outside Walk-ins')
+            ->assertSee('Increasing');
+    }
+
+    public function test_ipd_census_6am_handover_ot_register_and_cross_department_conflict_alerts(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+        $analyticsUser = User::factory()->create(['role' => 'analytics_officer']);
+        $ipdUser = User::factory()->create(['department' => 'inpatient', 'role' => 'department_supervisor']);
+        $recUser = User::factory()->create(['department' => 'reception', 'role' => 'department_supervisor']);
+        $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
+
+        // 1. IPD form hides [D] Referred Out, shows 6:00 AM Handover & DAMA hover alt text, and Section C & OT
+        $ipdForm = $this->actingAs($ipdUser)->get(route('reports.create', ['department' => 'inpatient', 'date' => '2026-11-28']));
+        $ipdForm->assertOk();
+        $ipdForm->assertDontSee('Referred Out to External Specialized Centers');
+        $ipdForm->assertSee('6:00 AM Shift Handover');
+        $ipdForm->assertSee('Discharged Against Medical Advice');
+        $ipdForm->assertSee('SECTION C — MATERNITY, LABOR, NEWBORN DELIVERY &amp; OT REGISTER', false);
+        $ipdForm->assertSee('General Surgery');
+        $ipdForm->assertSee('Ophthalmology Surgery');
+        $ipdForm->assertSee('Orthopedic Surgery');
+        $ipdForm->assertSee('Gynecology Operation');
+        $ipdForm->assertSee('openSectionCModal()');
+
+        // 2. Submitting IPD with zeroed Section C stores & renders 0 across show & print
+        $targetDate = now()->toDateString();
+        DailyReport::where('report_date', $targetDate)->delete();
+
+        $this->actingAs($ipdUser)->post(route('reports.store'), [
+            'department' => 'inpatient',
+            'form_code' => 'ANL-IPD-03',
+            'report_date' => $targetDate,
+            'shift' => '24-Hour Daily Summary',
+            'status' => 'submitted',
+            'form_data' => [
+                'header' => ['total_active_beds' => 60],
+                'section_a_census' => [
+                    'previous_admissions_a' => 12,
+                    'newly_admitted_from_er' => 2,
+                    'newly_admitted_from_opd' => 1,
+                    'newly_admitted_b' => 3,
+                    'discharged_recovered_c1' => 1,
+                    'discharged_dama_c2' => 1,
+                    'total_discharged_c' => 2,
+                    'deaths_today_e' => 0,
+                    'current_admissions_f' => 13,
+                    'total_patient_bed_days' => 24,
+                    'audit_checks' => [
+                        'previous_handover_verified' => true,
+                        'admissions_slips_crosschecked' => true,
+                        'discharge_summaries_signed' => true,
+                        'mortality_certificates_logged' => true,
+                    ],
+                ],
+                'section_c_maternity' => [
+                    'nvd_normal_delivery' => 0,
+                    'c_section_delivery' => 0,
+                    'general_surgery' => 0,
+                    'ophthalmology_surgery' => 0,
+                    'orthopedic_surgery' => 0,
+                    'gynecology_operation' => 0,
+                    'newborn_male' => 0,
+                    'newborn_female' => 0,
+                    'nicu_admissions' => 0,
+                    'total_maternity_and_ot' => 0,
+                ],
+            ],
+        ])->assertRedirect();
+
+        $ipdReport = DailyReport::where('department', 'inpatient')->whereDate('report_date', $targetDate)->first();
+        $this->assertNotNull($ipdReport);
+        $this->actingAs($ipdUser)->get(route('reports.show', $ipdReport))
+            ->assertOk()
+            ->assertSee('General Surgery (OT)')
+            ->assertSee('6:00 AM Shift Handover');
+        $this->actingAs($ipdUser)->get(route('reports.print', $ipdReport))
+            ->assertOk()
+            ->assertSee('6:00 AM Shift Handover')
+            ->assertSee('General Surgery (OT)');
+
+        // 3. Reception registers 10 patients (8 New OPD + 2 Outside Lab), while Lab logs 1 Outside & Doctor queue logs 7 -> Conflicts!
+        $this->actingAs($recUser)->post(route('reports.store'), [
+            'department' => 'reception',
+            'form_code' => 'ANL-REC-05',
+            'report_date' => $targetDate,
+            'shift' => 'Full Day',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'new_opd_registrations' => 8,
+                    'outside_walkins' => 2,
+                    'total_footfall' => 10,
+                    'outside_breakdown' => [
+                        ['category' => 'Lab', 'count' => 2],
+                    ],
+                ],
+                'section_b_doctors' => [
+                    ['doctor' => 'Dr. Ahmed', 'booked' => 7, 'noshow' => 0, 'completed' => 7],
+                ],
+                'section_c' => ['bottlenecks' => [], 'refunds' => []],
+            ],
+        ])->assertRedirect();
+
+        $this->actingAs($labUser)->post(route('reports.store'), [
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => $targetDate,
+            'shift' => '24-Hour Daily Summary',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a_volume' => [
+                    'opd_patients' => 5,
+                    'outside_walkin_pts' => 1,
+                    'outside_patients' => 1,
+                    'total_patients' => 6,
+                    'total_tests' => 14,
+                ],
+            ],
+        ])->assertRedirect()->assertSessionHas('warning');
+
+        // Verify AuditService catches BOTH Reception<->Lab conflict & Total count conflict
+        $audit = app(CrossDepartmentAuditService::class)->runAuditForDate($targetDate);
+        $conflictCodes = collect($audit['conflicts'])->pluck('code')->all();
+        $this->assertContains('RECEPTION_LAB_OUTSIDE_MISMATCH', $conflictCodes);
+        $this->assertContains('RECEPTION_TOTAL_DEPARTMENT_MISMATCH', $conflictCodes);
+
+        // Both affected departments, Admin & Analytics Officer see the conflict alert on dashboard
+        $this->actingAs($recUser)->get(route('dashboard', ['audit_date' => $targetDate]))
+            ->assertOk()
+            ->assertSee('Reception vs Laboratory Outside Walk-In Conflict');
+        $this->actingAs($labUser)->get(route('dashboard', ['audit_date' => $targetDate]))
+            ->assertOk()
+            ->assertSee('Reception vs Laboratory Outside Walk-In Conflict');
+        $this->actingAs($admin)->get(route('dashboard', ['audit_date' => $targetDate]))
+            ->assertOk()
+            ->assertSee('Reception vs Laboratory Outside Walk-In Conflict');
+        $this->actingAs($analyticsUser)->get(route('dashboard', ['audit_date' => $targetDate]))
+            ->assertOk()
+            ->assertSee('Reception vs Laboratory Outside Walk-In Conflict');
+    }
+
+    public function test_ipd_census_rejects_negative_inputs_and_negative_ending_census(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+        $ipdUser = User::factory()->create(['department' => 'inpatient', 'role' => 'department_supervisor']);
+        $targetDate = now()->subDay()->toDateString();
+        DailyReport::where('department', 'inpatient')->whereDate('report_date', $targetDate)->delete();
+
+        $this->actingAs($ipdUser)
+            ->get(route('reports.create', ['department' => 'inpatient', 'date' => $targetDate]))
+            ->assertOk()
+            ->assertSee('setCensusValue', false)
+            ->assertSee('stepCensusValue', false)
+            ->assertSee('cannot be less than 0', false);
+
+        // 1. Negative individual patient input must be rejected
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => 'Morning',
+                'lead_staff_name' => 'Sr. Maryan Ali',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a_census' => [
+                        'previous_admissions_a' => 5,
+                        'newly_admitted_from_er' => -2,
+                        'newly_admitted_from_opd' => 0,
+                        'newly_admitted_b' => -2,
+                        'discharged_recovered_c1' => 0,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 0,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => 3,
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('form_data.section_a_census.newly_admitted_from_er');
+
+        // 2. Positive inputs that cause [A] + [B] - [C] - [E] < 0 must be rejected
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => 'Morning',
+                'lead_staff_name' => 'Sr. Maryan Ali',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a_census' => [
+                        'previous_admissions_a' => 4,
+                        'newly_admitted_from_er' => 1,
+                        'newly_admitted_from_opd' => 0,
+                        'newly_admitted_b' => 1,
+                        'discharged_recovered_c1' => 6,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 6,
+                        'deaths_today_e' => 1,
+                        'current_admissions_f' => -2,
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('form_data.section_a_census.current_admissions_f');
+
+        // 3. Boundary: ending census === 0 is valid
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => 'Morning',
+                'lead_staff_name' => 'Sr. Maryan Ali',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a_census' => [
+                        'previous_admissions_a' => 4,
+                        'newly_admitted_from_er' => 1,
+                        'newly_admitted_from_opd' => 0,
+                        'newly_admitted_b' => 1,
+                        'discharged_recovered_c1' => 4,
+                        'discharged_dama_c2' => 1,
+                        'total_discharged_c' => 5,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => 0,
+                        'audit_checks' => [
+                            'previous_handover_verified' => true,
+                            'admissions_slips_crosschecked' => true,
+                            'discharge_summaries_signed' => true,
+                            'mortality_certificates_logged' => true,
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $report = DailyReport::where('department', 'inpatient')
+            ->whereDate('report_date', $targetDate)
+            ->firstOrFail();
+
+        // 4. Update endpoint also blocks negative ending census
+        $this->actingAs($admin)
+            ->put(route('reports.update', $report), [
+                'shift' => 'Morning',
+                'lead_staff_name' => 'Sr. Maryan Ali',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a_census' => [
+                        'previous_admissions_a' => 2,
+                        'newly_admitted_from_er' => 0,
+                        'newly_admitted_from_opd' => 0,
+                        'newly_admitted_b' => 0,
+                        'discharged_recovered_c1' => 3,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 3,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => -1,
+                        'audit_checks' => [
+                            'previous_handover_verified' => true,
+                            'admissions_slips_crosschecked' => true,
+                            'discharge_summaries_signed' => true,
+                            'mortality_certificates_logged' => true,
+                        ],
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('form_data.section_a_census.current_admissions_f');
+    }
+
+    public function test_ipd_section_c_sum_total_and_required_audit_cross_checks(): void
+    {
+        $ipdUser = User::factory()->create(['department' => 'inpatient', 'role' => 'department_supervisor']);
+        $targetDate = now()->subDays(2)->toDateString();
+        DailyReport::where('department', 'inpatient')->whereDate('report_date', $targetDate)->delete();
+
+        // 1. Form renders audit confirmation checkboxes & Section C helpers
+        $this->actingAs($ipdUser)
+            ->get(route('reports.create', ['department' => 'inpatient', 'date' => $targetDate]))
+            ->assertOk()
+            ->assertSee('stepSectionCValue', false)
+            ->assertSee('setSectionCValue', false)
+            ->assertSee('allAuditChecksConfirmed', false)
+            ->assertSee("Verified from yesterday's 6:00 AM handover register", false);
+
+        // 2. Submitting without checking all 4 Audit Source & Cross-Check boxes is blocked
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => '24-Hour Daily Summary',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a_census' => [
+                        'previous_admissions_a' => 8,
+                        'newly_admitted_from_er' => 2,
+                        'newly_admitted_from_opd' => 1,
+                        'newly_admitted_b' => 3,
+                        'discharged_recovered_c1' => 1,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 1,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => 10,
+                        'audit_checks' => [
+                            'previous_handover_verified' => true,
+                            'admissions_slips_crosschecked' => false,
+                            'discharge_summaries_signed' => true,
+                            'mortality_certificates_logged' => false,
+                        ],
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('form_data.section_a_census.audit_checks');
+
+        // 3. Draft with unconfirmed checks succeeds, and print/show do NOT fabricate Verified text
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => '24-Hour Daily Summary',
+                'status' => 'draft',
+                'form_data' => [
+                    'section_a_census' => [
+                        'previous_admissions_a' => 8,
+                        'newly_admitted_from_er' => 2,
+                        'newly_admitted_from_opd' => 1,
+                        'newly_admitted_b' => 3,
+                        'discharged_recovered_c1' => 1,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 1,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => 10,
+                        'audit_checks' => [
+                            'previous_handover_verified' => false,
+                            'admissions_slips_crosschecked' => false,
+                            'discharge_summaries_signed' => false,
+                            'mortality_certificates_logged' => false,
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $draftReport = DailyReport::where('department', 'inpatient')->whereDate('report_date', $targetDate)->firstOrFail();
+        $this->actingAs($ipdUser)->get(route('reports.print', $draftReport))
+            ->assertOk()
+            ->assertSee('Not Confirmed by Staff')
+            ->assertDontSee("Confirmed: Verified from yesterday's 6:00 AM handover register", false);
+
+        // 4. Submitting with all 4 checks + full Section C data (deliveries + newborn/NICU + OT surgeries) sums all 9 fields (= 14)
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => '24-Hour Daily Summary',
+                'status' => 'submitted',
+                'form_data' => [
+                    'header' => ['total_active_beds' => 60],
+                    'section_a_census' => [
+                        'previous_admissions_a' => 8,
+                        'newly_admitted_from_er' => 2,
+                        'newly_admitted_from_opd' => 2,
+                        'newly_admitted_b' => 4,
+                        'discharged_recovered_c1' => 2,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 2,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => 10,
+                        'total_patient_bed_days' => 20,
+                        'audit_checks' => [
+                            'previous_handover_verified' => true,
+                            'admissions_slips_crosschecked' => true,
+                            'discharge_summaries_signed' => true,
+                            'mortality_certificates_logged' => true,
+                        ],
+                    ],
+                    'section_c_maternity' => [
+                        'nvd_normal_delivery' => 2,
+                        'c_section_delivery' => 1,
+                        'nicu_admissions' => 1,
+                        'newborn_male' => 2,
+                        'newborn_female' => 1,
+                        'general_surgery' => 3,
+                        'ophthalmology_surgery' => 1,
+                        'orthopedic_surgery' => 2,
+                        'gynecology_operation' => 1,
+                        'total_maternity_and_ot' => 14,
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $submittedReport = $draftReport->fresh();
+        $this->assertSame(14, $submittedReport->summary_metrics['total_ot_and_maternity']);
+        $this->assertSame(3, $submittedReport->summary_metrics['deliveries_total']);
+        $this->assertSame(8, $submittedReport->summary_metrics['ot_surgeries_total']);
+        $this->assertSame(3, $submittedReport->summary_metrics['live_births_total']);
+        $this->assertSame(1, $submittedReport->summary_metrics['nicu_admissions']);
+
+        $this->actingAs($ipdUser)->get(route('reports.show', $submittedReport))
+            ->assertOk()
+            ->assertSee('Sum Total: 14 (Deliveries: 3 &bull; OT Surgeries: 8 &bull; Births &amp; NICU: 4)', false)
+            ->assertSee("Confirmed: Verified from yesterday's 6:00 AM handover register", false);
+
+        $this->actingAs($ipdUser)->get(route('reports.print', $submittedReport))
+            ->assertOk()
+            ->assertSee('Sum Total: 14 (Deliveries: 3 &bull; OT: 8 &bull; Births &amp; NICU: 4)', false)
+            ->assertSee('Confirmed:</strong> Verified from yesterday', false);
+
+        $kpis = app(AnalyticsKpiService::class)->getMetricsForPeriod($targetDate, $targetDate);
+        $this->assertSame(3, $kpis['inpatient']['total_deliveries']);
+        $this->assertSame(8, $kpis['inpatient']['total_ot_surgeries']);
+        $this->assertSame(3, $kpis['inpatient']['total_live_births']);
+        $this->assertSame(1, $kpis['inpatient']['total_nicu_admissions']);
+        $this->assertSame(14, $kpis['inpatient']['total_section_c_sum']);
+
+        // 5. Newborn Male + Female must strictly equal NVD + C-Section (mismatch is rejected)
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => '24-Hour Daily Summary',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a_census' => [
+                        'previous_admissions_a' => 8,
+                        'newly_admitted_from_er' => 2,
+                        'newly_admitted_from_opd' => 2,
+                        'newly_admitted_b' => 4,
+                        'discharged_recovered_c1' => 2,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 2,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => 10,
+                        'audit_checks' => [
+                            'previous_handover_verified' => true,
+                            'admissions_slips_crosschecked' => true,
+                            'discharge_summaries_signed' => true,
+                            'mortality_certificates_logged' => true,
+                        ],
+                    ],
+                    'section_c_maternity' => [
+                        'nvd_normal_delivery' => 10,
+                        'c_section_delivery' => 5,
+                        'newborn_male' => 10,
+                        'newborn_female' => 4,
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors(['form_data.section_c_maternity.newborn_male', 'form_data.section_c_maternity.newborn_female']);
+    }
+
+    public function test_pharmacy_section_a_doctors_and_long_waiting_root_cause(): void
+    {
+        $pharmacyUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
+        $targetDate = now()->subDays(3)->toDateString();
+        DailyReport::where('department', 'pharmacy')->whereDate('report_date', $targetDate)->delete();
+
+        $createRes = $this->actingAs($pharmacyUser)
+            ->get(route('reports.create', ['department' => 'pharmacy', 'date' => $targetDate]));
+        $createRes->assertOk();
+        $createRes->assertSee('1. Total Prescriptions (OPD / IPD / ER)');
+        $createRes->assertDontSee('1. Hospital Prescriptions (OPD / IPD / ER)');
+        $createRes->assertDontSee('Items Dispensed');
+        $createRes->assertSee('5. Long Waiting');
+        $createRes->assertDontSee('5. Unknown Reason');
+        $createRes->assertSee('Dr. Ahmed');
+        $createRes->assertSee('Dr. Abdilqafar');
+        $createRes->assertSee('Dr. M. Salih');
+        $createRes->assertDontSee('Dr. Hatem');
+        $createRes->assertDontSee('Dr. Safiyo');
+        $createRes->assertDontSee('Dr. Jama');
+
+        $this->actingAs($pharmacyUser)->post(route('reports.store'), [
+            'department' => 'pharmacy',
+            'form_code' => 'ANL-PHM-01',
+            'report_date' => $targetDate,
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'inside_rx_count' => 18,
+                    'outside_rx_count' => 7,
+                    'total_served_rx' => 25,
+                    'total_dispensed_value' => 410.50,
+                    'total_unserved_patients' => 5,
+                ],
+                'section_b_doctors' => [
+                    ['doctor' => 'Dr. Ahmed', 'served_rx' => 12, 'unserved_rx' => 2],
+                    ['doctor' => 'Dr. Abdilqafar', 'served_rx' => 6, 'unserved_rx' => 3],
+                ],
+                'section_c_root_causes' => [
+                    'price' => 1,
+                    'stockout' => 2,
+                    'brand_unavailable' => 0,
+                    'did_not_present' => 0,
+                    'long_waiting' => 2,
+                    'other' => 0,
+                    'total_unserved' => 5,
+                ],
+                'section_d_financials' => [],
+                'section_e_inventory' => [],
+            ],
+        ])->assertRedirect();
+
+        $report = DailyReport::where('department', 'pharmacy')->whereDate('report_date', $targetDate)->firstOrFail();
+
+        $this->actingAs($pharmacyUser)->get(route('reports.show', $report))
+            ->assertOk()
+            ->assertSee('Total Prescriptions')
+            ->assertSee('Long Waiting (Queue / wait delay)')
+            ->assertSee('2 pts');
+
+        $this->actingAs($pharmacyUser)->get(route('reports.print', $report))
+            ->assertOk()
+            ->assertSee('1. Total Prescriptions (OPD / ER / IPD Internal Flow)')
+            ->assertDontSee('Items Dispensed')
+            ->assertSee('5. Sugitaan Dheer (Long Waiting)')
+            ->assertSee('Dr. Ahmed')
+            ->assertSee('Dr. Abdilqafar');
+
+        $kpis = app(AnalyticsKpiService::class)->getMetricsForPeriod($targetDate, $targetDate);
+        $this->assertSame(2, $kpis['pharmacy']['root_causes']['long_waiting']);
+    }
+
+    public function test_department_forms_render_single_auto_selected_editable_shift_selector(): void
+    {
+        $admin = User::where('role', 'admin')->first();
+        $targetDate = now()->subDays(4)->toDateString();
+
+        foreach (['pharmacy', 'emergency', 'laboratory', 'reception'] as $dept) {
+            $res = $this->actingAs($admin)->get(route('reports.create', ['department' => $dept, 'date' => $targetDate]));
+            $res->assertOk();
+
+            $html = $res->getContent();
+            $this->assertSame(
+                1,
+                substr_count($html, 'x-model="shift"'),
+                "Department [{$dept}] should have exactly one shift selector, found redundant duplicate."
+            );
+            $res->assertSee('Auto:');
+        }
+    }
+
+    public function test_lab_outside_analytics_auto_syncs_from_reception_and_warns_on_conflict(): void
+    {
+        $recUser = User::factory()->create(['department' => 'reception', 'role' => 'department_supervisor']);
+        $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
+        $targetDate = now()->subDays(5)->toDateString();
+        DailyReport::whereDate('report_date', $targetDate)->delete();
+
+        // 1. Reception logs 6 Outside Lab patients across shifts (4 Morning + 2 Afternoon)
+        $this->actingAs($recUser)->post(route('reports.store'), [
+            'department' => 'reception',
+            'form_code' => 'ANL-REC-05',
+            'report_date' => $targetDate,
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'new_opd_registrations' => 5,
+                    'outside_walkins' => 4,
+                    'total_footfall' => 9,
+                    'outside_breakdown' => [['category' => 'Lab', 'count' => 4]],
+                ],
+                'section_b_doctors' => [],
+                'section_c' => ['bottlenecks' => [], 'refunds' => []],
+            ],
+        ])->assertRedirect();
+
+        $this->actingAs($recUser)->post(route('reports.store'), [
+            'department' => 'reception',
+            'form_code' => 'ANL-REC-05',
+            'report_date' => $targetDate,
+            'shift' => 'Afternoon',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'new_opd_registrations' => 3,
+                    'outside_walkins' => 2,
+                    'total_footfall' => 5,
+                    'outside_breakdown' => [['category' => 'Lab', 'count' => 2]],
+                ],
+                'section_b_doctors' => [],
+                'section_c' => ['bottlenecks' => [], 'refunds' => []],
+            ],
+        ])->assertRedirect();
+
+        // 2. Lab create form automatically pre-fills walkinPts = 6 from Reception & exposes live sync JSON
+        $labCreate = $this->actingAs($labUser)
+            ->get(route('reports.create', ['department' => 'laboratory', 'date' => $targetDate]));
+        $labCreate->assertOk();
+        $labCreate->assertSee('walkinPts: 6,', false);
+        $labCreate->assertSee('receptionOutsideLab: 6,', false);
+        $labCreate->assertSee('onWalkinPtsInput', false);
+        $labCreate->assertSee('syncWalkinFromReception', false);
+
+        $syncJson = $this->actingAs($labUser)
+            ->getJson(route('reports.lab.reception-outside-sync', ['date' => $targetDate]));
+        $syncJson->assertOk()
+            ->assertJson([
+                'date' => $targetDate,
+                'has_reception_report' => true,
+                'reception_outside_lab' => 6,
+            ]);
+
+        // 3. Un-overridden Lab draft automatically updates when Reception changes its count from 6 to 7
+        $this->actingAs($labUser)->post(route('reports.store'), [
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => $targetDate,
+            'shift' => '24-Hour Daily Summary',
+            'status' => 'draft',
+            'form_data' => [
+                'section_a_volume' => [
+                    'outside_walkin_pts' => 6,
+                    'outside_walkin_manually_edited' => 0,
+                    'outside_patients' => 6,
+                    'outside_tests' => 12,
+                    'total_patients' => 6,
+                    'total_tests' => 12,
+                ],
+            ],
+        ])->assertRedirect();
+
+        $recAfternoon = DailyReport::where('department', 'reception')
+            ->whereDate('report_date', $targetDate)
+            ->where('shift', 'Afternoon')
+            ->firstOrFail();
+
+        $this->actingAs($recUser)->put(route('reports.update', $recAfternoon), [
+            'shift' => 'Afternoon',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'new_opd_registrations' => 3,
+                    'outside_walkins' => 3,
+                    'total_footfall' => 6,
+                    'outside_breakdown' => [['category' => 'Lab', 'count' => 3]],
+                ],
+                'section_b_doctors' => [],
+                'section_c' => ['bottlenecks' => [], 'refunds' => []],
+            ],
+        ])->assertRedirect();
+
+        $labReport = DailyReport::where('department', 'laboratory')->whereDate('report_date', $targetDate)->firstOrFail();
+        $labEditAuto = $this->actingAs($labUser)->get(route('reports.edit', $labReport));
+        $labEditAuto->assertOk()
+            ->assertSee('walkinPts: 7,', false)
+            ->assertSee('receptionOutsideLab: 7,', false);
+
+        // 4. Lab can still manually edit outside_walkin_pts (e.g. 5 vs Reception 7) and receives a conflict warning
+        $this->actingAs($labUser)->put(route('reports.update', $labReport), [
+            'shift' => '24-Hour Daily Summary',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a_volume' => [
+                    'outside_walkin_pts' => 5,
+                    'outside_walkin_manually_edited' => 1,
+                    'outside_patients' => 5,
+                    'outside_tests' => 10,
+                    'total_patients' => 5,
+                    'total_tests' => 10,
+                ],
+            ],
+        ])->assertRedirect()->assertSessionHas('warning');
+
+        $labEditConflict = $this->actingAs($labUser)->get(route('reports.edit', $labReport));
+        $labEditConflict->assertOk()
+            ->assertSee('walkinPts: 5,', false)
+            ->assertSee('receptionOutsideLab: 7,', false)
+            ->assertSee('Reception vs Laboratory Outside Walk-In Conflict');
+    }
+
+    public function test_history_reports_open_frozen_with_edit_confirmation_and_yellow_multi_edit_hover_history(): void
+    {
+        $pharmUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
+        $historyDate = now()->subDays(6)->toDateString();
+        DailyReport::where('department', 'pharmacy')->whereDate('report_date', $historyDate)->delete();
+
+        // 1. Initial report creation on history date (inside_rx_count = 10)
+        $this->actingAs($pharmUser)->post(route('reports.store'), [
+            'department' => 'pharmacy',
+            'form_code' => 'ANL-PHM-01',
+            'report_date' => $historyDate,
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'inside_rx_count' => 10,
+                    'outside_rx_count' => 4,
+                    'total_served_rx' => 14,
+                    'total_dispensed_value' => 150.00,
+                    'total_unserved_patients' => 0,
+                ],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect();
+
+        $report = DailyReport::where('department', 'pharmacy')->whereDate('report_date', $historyDate)->firstOrFail();
+
+        // 2. Edit #1: inside_rx_count 10 -> 15
+        $this->actingAs($pharmUser)->put(route('reports.update', $report), [
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'inside_rx_count' => 15,
+                    'outside_rx_count' => 4,
+                    'total_served_rx' => 19,
+                    'total_dispensed_value' => 210.00,
+                    'total_unserved_patients' => 0,
+                ],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect();
+
+        // 3. Edit #2: inside_rx_count 15 -> 22
+        $this->actingAs($pharmUser)->put(route('reports.update', $report), [
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'inside_rx_count' => 22,
+                    'outside_rx_count' => 4,
+                    'total_served_rx' => 26,
+                    'total_dispensed_value' => 210.00,
+                    'total_unserved_patients' => 0,
+                ],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect();
+
+        // 4. Service accurately lists chronological multi-edit trail (10 -> 15 -> 22), excluding unchanged fields (outside_rx_count)
+        $history = app(ReportEditHistoryService::class)->buildFieldEditHistory($report, $pharmUser);
+        $this->assertArrayHasKey('form_data.section_a.inside_rx_count', $history['fields']);
+        $this->assertArrayNotHasKey('form_data.section_a.outside_rx_count', $history['fields']);
+        $insideField = $history['fields']['form_data.section_a.inside_rx_count'];
+        $this->assertSame(2, $insideField['edit_count']);
+        $this->assertSame('10', $insideField['first_previous']);
+        $this->assertSame('22', $insideField['latest_current']);
+        $this->assertSame('10', $insideField['edits'][0]['previous']);
+        $this->assertSame('15', $insideField['edits'][0]['current']);
+        $this->assertSame('15', $insideField['edits'][1]['previous']);
+        $this->assertSame('22', $insideField['edits'][1]['current']);
+
+        // 5. Navigating to the history report (via create?date=historyDate redirects to edit) renders frozen UI + confirmation modal + multi-edit history JSON
+        $navRes = $this->actingAs($pharmUser)
+            ->get(route('reports.create', ['department' => 'pharmacy', 'date' => $historyDate, 'shift' => 'Morning']));
+        $navRes->assertRedirect(route('reports.edit', $report));
+
+        $editRes = $this->actingAs($pharmUser)->get(route('reports.edit', $report));
+        $editRes->assertOk()
+            ->assertSee('Historical Report Frozen (Read-Only)')
+            ->assertSee('Confirm Editing Saved / History Report')
+            ->assertSee('Yes, Enable Editing')
+            ->assertSee('report-field-edited', false)
+            ->assertSee('form_data.section_a.inside_rx_count', false)
+            ->assertSee('Edit #1', false)
+            ->assertSee('Edit #2', false);
+
+        // 6. Report detail show view also highlights modified fields in yellow with multi-edit hover timeline
+        $this->actingAs($pharmUser)->get(route('reports.show', $report))
+            ->assertOk()
+            ->assertSee('Field Edit History')
+            ->assertSee('2 edits')
+            ->assertSee('Edit #1')
+            ->assertSee('Edit #2');
+
+        // 7. Navigating a past date without explicit shift finds existing report on that date, and empty past dates also open frozen
+        $this->actingAs($pharmUser)
+            ->get(route('reports.create', ['department' => 'pharmacy', 'date' => $historyDate]))
+            ->assertRedirect(route('reports.edit', $report));
+
+        $emptyPastDate = now()->subDays(9)->toDateString();
+        DailyReport::where('department', 'pharmacy')->whereDate('report_date', $emptyPastDate)->delete();
+        $this->actingAs($pharmUser)
+            ->get(route('reports.create', ['department' => 'pharmacy', 'date' => $emptyPastDate]))
+            ->assertOk()
+            ->assertSee('Historical Report Frozen (Read-Only)')
+            ->assertSee('Confirm Editing Saved / History Report');
+
+        // 8. Editing via stealth superadmin also records masked multi-edit history without exposing superadmin identity
+        $superAdmin = User::where('email', 'superadmin@kaafi.org')->first();
+        if ($superAdmin) {
+            $this->actingAs($superAdmin)->put(route('reports.update', $report), [
+                'shift' => 'Morning',
+                'status' => 'submitted',
+                'form_data' => [
+                    'section_a' => [
+                        'inside_rx_count' => 29,
+                        'outside_rx_count' => 4,
+                        'total_served_rx' => 33,
+                        'total_dispensed_value' => 210.00,
+                        'total_unserved_patients' => 0,
+                    ],
+                    'section_b_doctors' => [],
+                    'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+                ],
+            ])->assertRedirect();
+
+            $freshHistory = app(ReportEditHistoryService::class)->buildFieldEditHistory($report->fresh(), $pharmUser);
+            $this->assertSame(3, $freshHistory['fields']['form_data.section_a.inside_rx_count']['edit_count']);
+            $this->assertSame('29', $freshHistory['fields']['form_data.section_a.inside_rx_count']['latest_current']);
+            $this->assertStringNotContainsString('superadmin', strtolower($freshHistory['fields']['form_data.section_a.inside_rx_count']['hover_text']));
+        }
+    }
+
+    public function test_inpatient_auto_syncs_from_yesterday_closing_census_and_er_and_exposes_live_sync(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $ipdUser = User::where('department', 'inpatient')->first() ?? $admin;
+
+        $day1 = now()->subDays(12)->toDateString();
+        $day2 = now()->subDays(11)->toDateString();
+        DailyReport::whereDate('report_date', $day1)->delete();
+        DailyReport::whereDate('report_date', $day2)->delete();
+
+        DailyReport::create([
+            'department' => 'inpatient',
+            'report_date' => $day1,
+            'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-IPD-03',
+            'lead_staff_name' => $ipdUser->name,
+            'status' => 'submitted',
+            'created_by' => $ipdUser->id,
+            'submitted_by' => $ipdUser->id,
+            'submitted_at' => now(),
+            'form_data' => [
+                'section_a_census' => [
+                    'previous_admissions_a' => 15,
+                    'newly_admitted_from_er' => 4,
+                    'newly_admitted_from_opd' => 2,
+                    'newly_admitted_b' => 6,
+                    'discharged_recovered_c1' => 3,
+                    'discharged_dama_c2' => 0,
+                    'total_discharged_c' => 3,
+                    'deaths_today_e' => 0,
+                    'current_admissions_f' => 18,
+                ],
+                'section_c_maternity' => [],
+            ],
+        ]);
+
+        DailyReport::create([
+            'department' => 'emergency',
+            'report_date' => $day2,
+            'shift' => 'Morning',
+            'form_code' => 'ANL-ERD-02',
+            'lead_staff_name' => $admin->name,
+            'status' => 'submitted',
+            'created_by' => $admin->id,
+            'submitted_by' => $admin->id,
+            'submitted_at' => now(),
+            'form_data' => [
+                'section_a' => [
+                    'total_er_cases' => 20,
+                    'disposition_admitted_ipd' => 6,
+                ],
+            ],
+        ]);
+
+        $syncRes = $this->actingAs($ipdUser)
+            ->getJson(route('reports.ipd.cross-dept-sync', ['date' => $day2]));
+        $syncRes->assertOk()
+            ->assertJson([
+                'date' => $day2,
+                'has_yesterday_ipd_report' => true,
+                'yesterday_ipd_closing_f' => 18,
+                'has_er_report' => true,
+                'er_admitted_ipd' => 6,
+            ]);
+
+        $formRes = $this->actingAs($ipdUser)
+            ->get(route('reports.create', ['department' => 'inpatient', 'date' => $day2]));
+        $formRes->assertOk()
+            ->assertSee('yesterdayIpdClosingF: 18', false)
+            ->assertSee('erAdmittedIpd: 6', false)
+            ->assertSee('Shift Readiness Checklist');
+
+        DailyReport::create([
+            'department' => 'inpatient',
+            'report_date' => $day2,
+            'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-IPD-03',
+            'lead_staff_name' => $ipdUser->name,
+            'status' => 'submitted',
+            'created_by' => $ipdUser->id,
+            'submitted_by' => $ipdUser->id,
+            'submitted_at' => now(),
+            'form_data' => [
+                'section_a_census' => [
+                    'previous_admissions_a' => 14,
+                    'newly_admitted_from_er' => 6,
+                    'newly_admitted_from_opd' => 0,
+                    'newly_admitted_b' => 6,
+                    'total_discharged_c' => 2,
+                    'deaths_today_e' => 0,
+                    'current_admissions_f' => 18,
+                ],
+                'section_c_maternity' => [],
+            ],
+        ]);
+
+        $audit = app(CrossDepartmentAuditService::class)->runAuditForDate($day2);
+        $codes = array_column($audit['conflicts'], 'code');
+        $this->assertContains('IPD_YESTERDAY_CLOSING_MISMATCH', $codes);
+    }
+
+    public function test_shift_readiness_checklist_renders_on_all_department_forms(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $cleanDate = now()->subDays(13)->toDateString();
+        DailyReport::whereDate('report_date', $cleanDate)->delete();
+
+        foreach (['inpatient', 'laboratory', 'pharmacy', 'reception', 'emergency'] as $dept) {
+            $res = $this->actingAs($admin)
+                ->get(route('reports.create', ['department' => $dept, 'date' => $cleanDate]));
+            $res->assertOk()
+                ->assertSee('Shift Readiness Checklist')
+                ->assertSee('Ready to Submit');
+        }
+    }
+
+    public function test_daily_executive_pack_pdf_edited_only_filter_and_cutoff_compliance(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $pharmUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
+        $targetDate = now()->subDays(14)->toDateString();
+        DailyReport::whereDate('report_date', $targetDate)->delete();
+
+        // 1. Restricted user cannot download executive daily pack
+        $this->actingAs($pharmUser)
+            ->get(route('reports.daily-pack', ['date' => $targetDate]))
+            ->assertForbidden();
+
+        // 2. Create two pharmacy reports: one edited, one untouched
+        $editedReport = DailyReport::create([
+            'department' => 'pharmacy',
+            'report_date' => $targetDate,
+            'shift' => 'Morning',
+            'form_code' => 'ANL-PHM-01',
+            'lead_staff_name' => $pharmUser->name,
+            'status' => 'submitted',
+            'created_by' => $pharmUser->id,
+            'submitted_by' => $pharmUser->id,
+            'submitted_at' => now(),
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 10, 'outside_rx_count' => 0, 'total_served_rx' => 10, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => [],
+            ],
+        ]);
+
+        $this->actingAs($pharmUser)->put(route('reports.update', $editedReport), [
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 16, 'outside_rx_count' => 0, 'total_served_rx' => 16, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => [],
+            ],
+        ])->assertRedirect();
+
+        $untouchedDate = now()->subDays(15)->toDateString();
+        DailyReport::whereDate('report_date', $untouchedDate)->delete();
+        DailyReport::create([
+            'department' => 'reception',
+            'report_date' => $untouchedDate,
+            'shift' => 'Morning',
+            'form_code' => 'ANL-REC-05',
+            'lead_staff_name' => $admin->name,
+            'status' => 'submitted',
+            'created_by' => $admin->id,
+            'submitted_by' => $admin->id,
+            'submitted_at' => now(),
+            'form_data' => ['section_a' => ['new_opd_registrations' => 5, 'outside_walkins' => 0, 'total_footfall' => 5]],
+        ]);
+
+        // 3. Edited Only filter shows the edited report and hides the untouched one
+        $filtered = $this->actingAs($admin)->get(route('reports.index', ['edited' => 1]));
+        $filtered->assertOk()
+            ->assertSee('Edited (2)')
+            ->assertSee($targetDate)
+            ->assertDontSee($untouchedDate);
+
+        // 4. CutoffComplianceService flags past-date missing departments & Artisan command runs cleanly
+        $cutoffStatus = app(CutoffComplianceService::class)->evaluateForDate($targetDate);
+        $this->assertTrue($cutoffStatus['is_past_cutoff']);
+        $this->assertSame(1, $cutoffStatus['submitted_count']);
+        $this->assertGreaterThan(0, $cutoffStatus['overdue_count']);
+
+        $this->artisan('reports:check-cutoff', ['--date' => $targetDate])
+            ->assertExitCode(0);
+
+        // 5. Executive Dashboard shows Daily Pack PDF link & Cutoff Overdue Alert banner
+        $this->actingAs($admin)
+            ->get(route('dashboard', ['audit_date' => $targetDate]))
+            ->assertOk()
+            ->assertSee('Daily Pack PDF')
+            ->assertSee('Cutoff Overdue Alert');
+
+        // 6. Admin can download Consolidated Daily Executive Pack PDF
+        $pdfRes = $this->actingAs($admin)
+            ->get(route('reports.daily-pack', ['date' => $targetDate]));
+        $pdfRes->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+        $this->assertTrue(str_starts_with((string) $pdfRes->getContent(), '%PDF-'));
     }
 }

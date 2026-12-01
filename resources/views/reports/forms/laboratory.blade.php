@@ -51,9 +51,20 @@
     $initialPartners = $formData['section_b_partners'] ?? [];
     $initialNilItems = $formData['section_d_nil_items']['items'] ?? [];
 
-    // Master Catalog & 13 Lab Types from LMS
     $labCatalog = \App\Services\LmsLabReportParserService::MASTER_TEST_CATALOG;
     $labTypesMeta = \App\Services\LmsLabReportParserService::LAB_TYPES;
+    $resolvedLabInventoryCtx = ! empty($labInventoryContext ?? [])
+        ? $labInventoryContext
+        : \App\Services\LabInventoryCatalogService::getContext($departmentForm ?? null) + [
+            'lastByItem' => [],
+            'supplierLastRep' => [],
+            'recentReps' => [],
+            'recentInvoices' => [],
+        ];
+    $labStaffNames = ($departmentStaff ?? collect())->pluck('name')->filter()->values()->all();
+    if (! empty($displayLeadStaff) && ! in_array($displayLeadStaff, $labStaffNames, true)) {
+        $labStaffNames[] = $displayLeadStaff;
+    }
 
     $savedTests = $formData['section_c_benches_and_quality']['tests'] ?? [];
     $savedTestMap = [];
@@ -72,6 +83,17 @@
             'count' => $savedTestMap[$tName] ?? 0,
         ];
     }
+
+    $recLabOutsideCount = (int) ($crossDeptSync['reception_outside_lab'] ?? 0);
+    $hasReceptionSyncReport = ! empty($crossDeptSync['has_reception_report']);
+    $savedWalkinPts = (int) ($formData['section_a_volume']['outside_walkin_pts'] ?? 0);
+    $hasExplicitOverrideFlag = isset($formData['section_a_volume']['outside_walkin_manually_edited']);
+    $walkinManualOverride = $hasExplicitOverrideFlag
+        ? filter_var($formData['section_a_volume']['outside_walkin_manually_edited'], FILTER_VALIDATE_BOOLEAN)
+        : ($mode === 'edit' && $hasReceptionSyncReport && $savedWalkinPts !== $recLabOutsideCount && $savedWalkinPts > 0);
+    $initialWalkinPts = ($hasReceptionSyncReport && ! $walkinManualOverride)
+        ? $recLabOutsideCount
+        : $savedWalkinPts;
 @endphp
 
 <script>
@@ -83,6 +105,9 @@ function laboratoryReportForm() {
 
         setSection(sec) {
             this.activeSection = sec;
+            if (sec !== 'daily-report' && this.viewMode === 'paper') {
+                this.viewMode = 'guided';
+            }
             const url = new URL(window.location.href);
             url.searchParams.set('section', sec);
             window.history.replaceState({}, '', url.toString());
@@ -106,7 +131,10 @@ function laboratoryReportForm() {
         erTests: {{ (int)($formData['section_a_volume']['er_tests'] ?? 0) }},
         ipdPts: {{ (int)($formData['section_a_volume']['ipd_patients'] ?? 0) }},
         ipdTests: {{ (int)($formData['section_a_volume']['ipd_tests'] ?? 0) }},
-        walkinPts: {{ (int)($formData['section_a_volume']['outside_walkin_pts'] ?? 0) }},
+        walkinPts: {{ $initialWalkinPts }},
+        receptionOutsideLab: {{ $recLabOutsideCount }},
+        hasReceptionReport: {{ $hasReceptionSyncReport ? 'true' : 'false' }},
+        walkinManualOverride: {{ $walkinManualOverride ? 'true' : 'false' }},
         partnerPts: {{ (int)($formData['section_a_volume']['outside_partner_pts'] ?? 0) }},
         outsideTests: {{ (int)($formData['section_a_volume']['outside_tests'] ?? 0) }},
 
@@ -157,15 +185,94 @@ function laboratoryReportForm() {
         incomingStaff: {!! json_encode($formData['section_e_lab_operations']['shift_handover']['incoming_staff'] ?? '') !!},
         managerNotes: {!! json_encode($formData['section_e_lab_operations']['shift_handover']['manager_notes'] ?? '') !!},
         operationalUrgency: {!! json_encode($formData['section_e_lab_operations']['shift_handover']['urgency_level'] ?? 'routine') !!},
+        opsStaffPool: {!! json_encode($labStaffNames ?? [], JSON_UNESCAPED_SLASHES) !!},
+        opsNewStaffName: '',
+        opsCustomStaffOpen: false,
+        opsExtraHandoverOpen: false,
+        opsExtraManagerOpen: false,
+        opsCustomHandoverText: '',
+        opsSelectedHandoverTags: [],
+        opsHandoverTagGroups: [
+            {
+                label: 'Workflow & Samples',
+                tags: [
+                    'All routine tests completed & verified',
+                    'STAT / ER samples cleared within TAT',
+                    'Pending microbiology cultures in incubator',
+                    'Ward redraw(s) requested (see register)',
+                    'Referral batch awaiting courier dispatch',
+                    'Critical value(s) phoned to clinician'
+                ]
+            },
+            {
+                label: 'QC, Analyzers & Stock',
+                tags: [
+                    'Daily QC calibrated & passed',
+                    'Routine probe wash & maintenance done',
+                    'Low reagent alert — restock requested',
+                    'Running on backup analyzer'
+                ]
+            }
+        ],
+        opsManagerPresets: [
+            'Verified — Clear for shift handoff',
+            'Prioritize pending runs on next batch',
+            'Follow up ward redraw / specimen',
+            'Escalate critical / stock issue to HOD',
+            'Biomedical service ticket follow-up'
+        ],
 
         // Section F: Quality Control & Calibration Register (Standard tests listed, measurements clean)
         calibrations: {!! json_encode($initialCalibrations, JSON_UNESCAPED_SLASHES) !!},
 
         // Section G: Laboratory Inventory & Received Supplies (Empty on new days)
         receivedSupplies: {!! json_encode($initialReceived, JSON_UNESCAPED_SLASHES) !!},
+        invCatalog: {!! json_encode($resolvedLabInventoryCtx['catalog'] ?? [], JSON_UNESCAPED_SLASHES) !!},
+        invCategories: {!! json_encode($resolvedLabInventoryCtx['categories'] ?? \App\Services\LabInventoryCatalogService::DEFAULT_CATEGORIES, JSON_UNESCAPED_SLASHES) !!},
+        invBrands: {!! json_encode($resolvedLabInventoryCtx['brands'] ?? \App\Services\LabInventoryCatalogService::DEFAULT_BRANDS, JSON_UNESCAPED_SLASHES) !!},
+        invSuppliers: {!! json_encode($resolvedLabInventoryCtx['suppliers'] ?? \App\Services\LabInventoryCatalogService::DEFAULT_SUPPLIERS, JSON_UNESCAPED_SLASHES) !!},
+        invLastByItem: {!! json_encode($resolvedLabInventoryCtx['lastByItem'] ?? new \stdClass(), JSON_UNESCAPED_SLASHES) !!},
+        invSupplierLastRep: {!! json_encode($resolvedLabInventoryCtx['supplierLastRep'] ?? new \stdClass(), JSON_UNESCAPED_SLASHES) !!},
+        invRecentReps: {!! json_encode($resolvedLabInventoryCtx['recentReps'] ?? [], JSON_UNESCAPED_SLASHES) !!},
+        invRecentInvoices: {!! json_encode($resolvedLabInventoryCtx['recentInvoices'] ?? [], JSON_UNESCAPED_SLASHES) !!},
+        invDraft: {
+            item_name: '',
+            category: 'Clinical Chemistry',
+            brand: '',
+            quantity: 1,
+            unit: 'Kit',
+            lot_number: '',
+            expiry_date: '',
+            storage_condition: 'Cold Chain (2°C - 8°C)',
+            package_condition: 'Intact & Cold Chain Maintained',
+            supplier_name: '',
+            supplier_representative: '',
+            invoice_po_ref: '',
+            acceptance_status: 'Accepted & Stocked',
+            keepSupplierForNext: true
+        },
+        invComposerOpen: false,
+        invAdvancedOpen: false,
+        invReportingGuideOpen: false,
+        invEditingIndex: null,
+        invAutofillNotice: '',
+        invValidationError: '',
+        invItemDropdownOpen: false,
+        invItemQuery: '',
+        invBrandDropdownOpen: false,
+        invBrandQuery: '',
+        invSupplierDropdownOpen: false,
+        invSupplierQuery: '',
+        invRepDropdownOpen: false,
+        invInvoiceDropdownOpen: false,
+        invStorageOptions: [
+            'Cold Chain (2°C - 8°C)',
+            'Frozen (-20°C)',
+            'Ambient (15°C - 25°C)'
+        ],
 
         // Available Units for Supplies
-    unitOptions: ['Box', 'Kit', 'Bottle', 'Piece', 'Bag', 'Pack', 'Vial', 'Roll', 'Carton'],
+    unitOptions: ['Kit', 'Box', 'Bottle', 'Pack', 'Vial', 'Piece', 'Bag', 'Roll', 'Carton'],
 
     // Calendar Navigation Methods
     navigateToDate(targetDate) {
@@ -269,6 +376,127 @@ function laboratoryReportForm() {
         this.equipmentIssues.splice(index, 1);
     },
 
+    initOperationsHelpers() {
+        try {
+            const savedStaff = JSON.parse(localStorage.getItem('kfh_lab_staff_history') || '[]');
+            if (Array.isArray(savedStaff)) {
+                savedStaff.forEach(s => {
+                    const clean = this.capitalizeWordsLive(String(s || '').trim());
+                    if (clean && !this.opsStaffPool.some(p => p.toLowerCase() === clean.toLowerCase())) {
+                        this.opsStaffPool.push(clean);
+                    }
+                });
+            }
+        } catch (e) {}
+
+        if (this.incomingStaff && !this.opsStaffPool.some(p => p.toLowerCase() === this.incomingStaff.trim().toLowerCase())) {
+            this.opsStaffPool.push(this.incomingStaff.trim());
+        }
+
+        // Hydrate selected handover pills if existing notes match presets
+        const allTags = this.opsHandoverTagGroups.flatMap(g => g.tags);
+        const existingNotes = String(this.shiftHandoverNotes || '');
+        if (existingNotes.trim()) {
+            const lines = existingNotes.split(/\r?\n/).map(l => l.replace(/^[•\-*]\s*/, '').trim()).filter(Boolean);
+            const matched = [];
+            const customLines = [];
+            lines.forEach(line => {
+                const tagMatch = allTags.find(t => t.toLowerCase() === line.toLowerCase());
+                if (tagMatch) {
+                    if (!matched.includes(tagMatch)) matched.push(tagMatch);
+                } else {
+                    customLines.push(line);
+                }
+            });
+            this.opsSelectedHandoverTags = matched;
+            this.opsCustomHandoverText = customLines.join('\n');
+            if (customLines.length > 0) {
+                this.opsExtraHandoverOpen = true;
+            }
+        }
+    },
+
+    selectIncomingStaff(name) {
+        this.incomingStaff = (this.incomingStaff === name) ? '' : name;
+        this.performAutosave();
+    },
+
+    addCustomStaffChip() {
+        const clean = this.capitalizeWordsLive(String(this.opsNewStaffName || '').replace(/\s+/g, ' ').trim());
+        if (!clean) return;
+        if (!this.opsStaffPool.some(p => p.toLowerCase() === clean.toLowerCase())) {
+            this.opsStaffPool.push(clean);
+        }
+        this.incomingStaff = clean;
+        this.opsNewStaffName = '';
+        this.opsCustomStaffOpen = false;
+        try {
+            localStorage.setItem('kfh_lab_staff_history', JSON.stringify(this.opsStaffPool));
+        } catch (e) {}
+        this.performAutosave();
+    },
+
+    toggleHandoverTag(tag) {
+        const idx = this.opsSelectedHandoverTags.indexOf(tag);
+        if (idx !== -1) {
+            this.opsSelectedHandoverTags.splice(idx, 1);
+        } else {
+            this.opsSelectedHandoverTags.push(tag);
+        }
+        this.composeHandoverNotes();
+    },
+
+    composeHandoverNotes() {
+        const parts = this.opsSelectedHandoverTags.map(t => '• ' + t);
+        const extra = String(this.opsCustomHandoverText || '').trim();
+        if (extra) {
+            parts.push(extra);
+        }
+        this.shiftHandoverNotes = parts.join('\n');
+        this.performAutosave();
+    },
+
+    clearHandoverTags() {
+        this.opsSelectedHandoverTags = [];
+        this.opsCustomHandoverText = '';
+        this.shiftHandoverNotes = '';
+        this.performAutosave();
+    },
+
+    selectManagerPreset(preset) {
+        this.managerNotes = (this.managerNotes === preset) ? '' : preset;
+        this.performAutosave();
+    },
+
+    addIncompletePreset(bench, reason, status, action) {
+        const randNum = Math.floor(1000 + Math.random() * 9000);
+        this.incompleteTests.push({
+            patient_id: 'P-' + randNum,
+            sample_id: 'RL-' + randNum,
+            patient_name: '',
+            test_name: '',
+            bench: bench || 'Biochemistry',
+            reason: reason || '',
+            status: status || 'In Progress',
+            action_required: action || '',
+            sync_with_patient: false
+        });
+        this.performAutosave();
+        this.$nextTick(() => window.lucide?.createIcons());
+    },
+
+    addEquipmentPreset(equipment, issue, action, status = 'Resolved & Online') {
+        this.equipmentIssues.push({
+            equipment_name: equipment || 'Mindray BA 88A',
+            issue_description: issue || '',
+            troubleshooting_action: action || '',
+            status: status,
+            engineer_notified: status === 'Down / Needs Engineer' ? 'Yes - Ticket Raised' : 'No - Handled in-house'
+        });
+        this.performAutosave();
+        this.$nextTick(() => window.lucide?.createIcons());
+    },
+
     addCalibration() {
         const now = new Date();
         const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
@@ -304,30 +532,542 @@ function laboratoryReportForm() {
         }
     },
 
-    addReceivedSupply() {
+    capitalizeFirstLetter(str) {
+        const clean = String(str || '').replace(/\s+/g, ' ').trim();
+        if (!clean) return '';
+        return clean.charAt(0).toUpperCase() + clean.slice(1);
+    },
+
+    capitalizeWordsLive(str) {
+        return String(str || '').replace(/(^|\s+)([a-z])/g, (match, space, char) => space + char.toUpperCase());
+    },
+
+    smartScoreText(query, target, extraText = '') {
+        const q = String(query || '').trim().toLowerCase();
+        if (!q) return 100;
+        const primary = String(target || '').toLowerCase();
+        const combined = (primary + ' ' + String(extraText || '')).toLowerCase();
+        if (!primary) return 0;
+
+        if (primary === q) return 2000;
+        if (primary.startsWith(q)) return 1400;
+
+        const words = primary.split(/[^a-z0-9+]+/).filter(Boolean);
+        const initials = words.map(w => w[0]).join('');
+        if (initials.startsWith(q)) return 1100;
+        if (initials.includes(q)) return 950;
+
+        if (words.some(w => w.startsWith(q))) return 900;
+        if (primary.includes(q)) return 800;
+
+        const extra = String(extraText || '').toLowerCase();
+        if (extra.includes(q)) return 650;
+
+        const qTokens = q.split(/\s+/).filter(Boolean);
+        if (qTokens.length > 1 && qTokens.every(tok => combined.includes(tok))) {
+            return 600;
+        }
+
+        // Character subsequence fuzzy match (handles abbreviations like 'aat' -> 'acetic acid treatment')
+        let qi = 0;
+        let spanStart = -1;
+        let lastMatch = 0;
+        for (let i = 0; i < combined.length && qi < q.length; i++) {
+            if (combined[i] === q[qi]) {
+                if (spanStart === -1) spanStart = i;
+                lastMatch = i;
+                qi++;
+            }
+        }
+        if (qi === q.length) {
+            const compactness = Math.max(0, 200 - (lastMatch - spanStart));
+            return 300 + compactness;
+        }
+
+        return 0;
+    },
+
+    filteredLabCatalogItems() {
+        const list = Array.isArray(this.invCatalog) ? this.invCatalog : [];
+        const q = this.invItemQuery.trim();
+        if (!q) {
+            return list.slice(0, 60);
+        }
+        return list
+            .map(item => {
+                const related = Array.isArray(item.related_tests) ? item.related_tests.join(' ') : String(item.related_tests || '');
+                const extra = (related + ' ' + (item.category || '') + ' ' + (item.default_brand || ''));
+                const score = this.smartScoreText(q, item.item_name, extra);
+                return { item, score };
+            })
+            .filter(entry => entry.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 50)
+            .map(entry => entry.item);
+    },
+
+    filteredLabBrands() {
+        const list = Array.isArray(this.invBrands) ? this.invBrands : [];
+        const q = this.invBrandQuery.trim();
+        if (!q) return list;
+        return list
+            .map(val => ({ val, score: this.smartScoreText(q, val) }))
+            .filter(entry => entry.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .map(entry => entry.val);
+    },
+
+    filteredLabSuppliers() {
+        const list = Array.isArray(this.invSuppliers) ? this.invSuppliers : [];
+        const q = this.invSupplierQuery.trim();
+        if (!q) return list;
+        return list
+            .map(val => ({ val, score: this.smartScoreText(q, val) }))
+            .filter(entry => entry.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .map(entry => entry.val);
+    },
+
+    filteredRecentReps() {
+        const q = (this.invDraft.supplier_representative || '').trim();
+        const list = Array.isArray(this.invRecentReps) ? this.invRecentReps : [];
+        if (!q) return list.slice(0, 12);
+        return list
+            .map(val => ({ val, score: this.smartScoreText(q, val) }))
+            .filter(entry => entry.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 10)
+            .map(entry => entry.val);
+    },
+
+    filteredRecentInvoices() {
+        const q = (this.invDraft.invoice_po_ref || '').trim();
+        const list = Array.isArray(this.invRecentInvoices) ? this.invRecentInvoices : [];
+        if (!q) return list.slice(0, 12);
+        return list
+            .map(val => ({ val, score: this.smartScoreText(q, val) }))
+            .filter(entry => entry.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 10)
+            .map(entry => entry.val);
+    },
+
+    inferLabCategory(itemName) {
+        const lower = String(itemName || '').trim().toLowerCase();
+        if (!lower) return this.invCategories[1] || 'Clinical Chemistry';
+
+        const matched = (this.invCatalog || []).find(entry => String(entry.item_name || '').toLowerCase() === lower);
+        if (matched && matched.category) {
+            return matched.category;
+        }
+
+        const rules = [
+            ['Consumable', ['vacutainer', 'tube', 'edta', 'citrate', 'heparin', 'gel', 'sst', 'needle', 'syringe', 'lancet', 'tourniquet', 'pipette', 'tip', 'slide', 'coverslip', 'cup', 'container', 'glove', 'alcohol', 'gauze', 'sharps', 'biohazard', 'cuvette', 'Thermal', 'paper', 'rack']],
+            ['Hematology', ['cbc', 'hematology', 'haematology', 'diluent', 'lyse', 'rinse', 'hemoglobin', 'esr', 'westergren', 'retic', 'sickling', 'giemsa', 'leishman', 'wright', 'coagul', 'pt/inr', 'aptt', 'thromboplastin', 'd-dimer', 'blood group', 'antisera', 'coombs', 'crossmatch', 'bleeding']],
+            ['Hormones', ['hormone', 'tsh', 'ft3', 'ft4', 't3', 't4', 'fsh', 'lh', 'prolactin', 'estradiol', 'progesterone', 'testosterone', 'beta-hcg', 'hcg', 'amh', 'cortisol', 'insulin', 'vitamin d', 'vit d', 'ferritin', 'b12', 'folate', 'psa', 'afp', 'cea', 'ca-125', 'ca 19-9', 'pth', 'finecare', 'getein']],
+            ['Serology', ['serology', 'widal', 'brucella', 'pylori', 'hbsag', 'hepatitis', 'hcv', 'hiv', 'vdrl', 'syphilis', 'dengue', 'typhoid', 'aso', 'rheumatoid', 'rf', 'crp', 'malaria', 'troponin', 'toxo', 'rubella', 'cmv', 'chlamydia', 'cassette', 'rapid test']],
+            ['Microbiology', ['agar', 'broth', 'culture', 'sensitivity', 'antibiotic', 'disc', 'gram stain', 'koh', 'india ink', 'afb', 'zn', 'ziehl', 'sputum', 'dipstick', 'urinalysis', 'urine', 'stool', 'occult blood', 'fobt', 'rotavirus', 'adenovirus', 'immersion oil', 'swab', 'petri']],
+            ['Clinical Chemistry', ['glucose', 'urea', 'bun', 'creatinine', 'uric', 'bilirubin', 'ast', 'sgot', 'alt', 'sgpt', 'alp', 'ggt', 'albumin', 'protein', 'cholesterol', 'triglyceride', 'hdl', 'ldl', 'amylase', 'lipase', 'ldh', 'ck-mb', 'electrolyte', 'ise', 'sodium', 'potassium', 'chloride', 'calcium', 'magnesium', 'phosphorus', 'iron', 'tibc', 'hba1c', 'ba 88a', 'bs-240', 'calibrator', 'control']],
+        ];
+
+        for (const [catName, keywords] of rules) {
+            if (keywords.some(kw => lower.includes(kw.toLowerCase()))) {
+                const configured = (this.invCategories || []).find(c => c.toLowerCase() === catName.toLowerCase());
+                return configured || catName;
+            }
+        }
+
+        return this.invCategories[1] || 'Clinical Chemistry';
+    },
+
+    initLabInventoryHistory() {
+        try {
+            const savedHistory = JSON.parse(localStorage.getItem('kfh_lab_item_history') || '{}');
+            if (savedHistory && typeof savedHistory === 'object') {
+                this.invLastByItem = Object.assign({}, this.invLastByItem || {}, savedHistory);
+            }
+            const savedReps = JSON.parse(localStorage.getItem('kfh_lab_rep_history') || '[]');
+            if (Array.isArray(savedReps)) {
+                savedReps.forEach(r => this.rememberRepName(r, false));
+            }
+            const savedInvs = JSON.parse(localStorage.getItem('kfh_lab_invoice_history') || '[]');
+            if (Array.isArray(savedInvs)) {
+                savedInvs.forEach(inv => this.rememberInvoiceRef(inv, false));
+            }
+        } catch (e) {}
+    },
+
+    rememberRepName(rep, persist = true) {
+        const clean = this.capitalizeWordsLive(String(rep || '').replace(/\s+/g, ' ').trim());
+        if (!clean) return;
+        const idx = this.invRecentReps.findIndex(r => r.toLowerCase() === clean.toLowerCase());
+        if (idx !== -1) this.invRecentReps.splice(idx, 1);
+        this.invRecentReps.unshift(clean);
+        this.invRecentReps = this.invRecentReps.slice(0, 40);
+        if (this.invDraft.supplier_name) {
+            this.invSupplierLastRep[this.invDraft.supplier_name.toLowerCase()] = clean;
+        }
+        if (persist) {
+            try { localStorage.setItem('kfh_lab_rep_history', JSON.stringify(this.invRecentReps)); } catch (e) {}
+        }
+    },
+
+    rememberInvoiceRef(ref, persist = true) {
+        const clean = String(ref || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        if (!clean) return;
+        const idx = this.invRecentInvoices.findIndex(r => r.toUpperCase() === clean);
+        if (idx !== -1) this.invRecentInvoices.splice(idx, 1);
+        this.invRecentInvoices.unshift(clean);
+        this.invRecentInvoices = this.invRecentInvoices.slice(0, 40);
+        if (persist) {
+            try { localStorage.setItem('kfh_lab_invoice_history', JSON.stringify(this.invRecentInvoices)); } catch (e) {}
+        }
+    },
+
+    onRepInput() {
+        this.invDraft.supplier_representative = this.capitalizeWordsLive(this.invDraft.supplier_representative);
+        this.invRepDropdownOpen = true;
+    },
+
+    onRepBlur() {
+        setTimeout(() => { this.invRepDropdownOpen = false; }, 160);
+        const clean = this.capitalizeWordsLive(String(this.invDraft.supplier_representative || '').replace(/\s+/g, ' ').trim());
+        this.invDraft.supplier_representative = clean;
+        if (clean) this.rememberRepName(clean, true);
+    },
+
+    onInvoiceInput() {
+        this.invDraft.invoice_po_ref = String(this.invDraft.invoice_po_ref || '').toUpperCase();
+        this.invInvoiceDropdownOpen = true;
+    },
+
+    onInvoiceBlur() {
+        setTimeout(() => { this.invInvoiceDropdownOpen = false; }, 160);
+        const clean = String(this.invDraft.invoice_po_ref || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        this.invDraft.invoice_po_ref = clean;
+        if (clean) this.rememberInvoiceRef(clean, true);
+    },
+
+    async persistLabDropdownOption(type, rawValue) {
+        const clean = this.capitalizeFirstLetter(rawValue);
+        if (!clean) return '';
+
+        const addUnique = (arr) => {
+            if (!Array.isArray(arr)) return [clean];
+            if (!arr.some(v => String(v).toLowerCase() === clean.toLowerCase())) {
+                arr.push(clean);
+            }
+            return arr;
+        };
+
+        if (type === 'brands') this.invBrands = addUnique(this.invBrands);
+        if (type === 'suppliers') this.invSuppliers = addUnique(this.invSuppliers);
+        if (type === 'inventory_categories') this.invCategories = addUnique(this.invCategories);
+        if (type === 'inventory_items') {
+            const exists = this.invCatalog.some(c => String(c.item_name || '').toLowerCase() === clean.toLowerCase());
+            if (!exists) {
+                this.invCatalog.unshift({
+                    item_name: clean,
+                    category: this.inferLabCategory(clean),
+                    default_brand: this.invDraft.brand || (this.invBrands[0] || 'Mindray'),
+                    default_unit: this.invDraft.unit || 'Kit',
+                    default_storage: this.invDraft.storage_condition || 'Cold Chain (2°C - 8°C)',
+                    related_tests: ['Custom Item']
+                });
+            }
+        }
+
+        try {
+            await fetch('{{ route("reports.lab.dropdown-options") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                },
+                body: JSON.stringify({ type, value: clean })
+            });
+        } catch (e) {}
+
+        return clean;
+    },
+
+    async onLabItemSelected(itemName, isCustom = false) {
+        const clean = this.capitalizeFirstLetter(itemName);
+        if (!clean) return;
+        this.invValidationError = '';
+        this.invDraft.item_name = clean;
+        this.invItemDropdownOpen = false;
+        this.invItemQuery = '';
+
+        if (isCustom) {
+            await this.persistLabDropdownOption('inventory_items', clean);
+        }
+
+        const key = clean.toLowerCase();
+        const last = (this.invLastByItem && this.invLastByItem[key]) ? this.invLastByItem[key] : null;
+        const catalogEntry = (this.invCatalog || []).find(c => String(c.item_name || '').toLowerCase() === key) || null;
+
+        this.invDraft.category = (last && last.category) || (catalogEntry && catalogEntry.category) || this.inferLabCategory(clean);
+
+        if (last) {
+            if (last.brand) this.invDraft.brand = last.brand;
+            if (last.unit) this.invDraft.unit = last.unit;
+            if (last.quantity) this.invDraft.quantity = Number(last.quantity) || 1;
+            if (last.storage_condition) this.invDraft.storage_condition = last.storage_condition;
+            if (last.package_condition) this.invDraft.package_condition = last.package_condition;
+            if (last.acceptance_status) this.invDraft.acceptance_status = last.acceptance_status;
+            if (last.supplier_name) this.invDraft.supplier_name = last.supplier_name;
+            if (last.supplier_representative) this.invDraft.supplier_representative = last.supplier_representative;
+            this.invAutofillNotice = 'Auto-filled Brand, Category, Unit, Storage & Supplier from last receipt — update Lot # & Expiry only.';
+        } else if (catalogEntry) {
+            if (catalogEntry.default_brand) this.invDraft.brand = catalogEntry.default_brand;
+            if (catalogEntry.default_unit) this.invDraft.unit = catalogEntry.default_unit;
+            if (catalogEntry.default_storage) this.invDraft.storage_condition = catalogEntry.default_storage;
+            this.invAutofillNotice = 'Auto-categorized (' + this.invDraft.category + ') & prefilled catalog defaults.';
+        } else {
+            this.invAutofillNotice = 'Auto-categorized as ' + this.invDraft.category + '. Saved for future one-click selection.';
+        }
+
+        if (this.invEditingIndex === null) {
+            this.invDraft.lot_number = '';
+            this.invDraft.expiry_date = '';
+            this.$nextTick(() => this.$refs.composerLotInput?.focus());
+        }
+    },
+
+    async selectLabBrand(brandName, isCustom = false) {
+        const clean = this.capitalizeFirstLetter(brandName);
+        if (!clean) return;
+        this.invDraft.brand = clean;
+        this.invBrandDropdownOpen = false;
+        this.invBrandQuery = '';
+        if (isCustom) {
+            await this.persistLabDropdownOption('brands', clean);
+        }
+    },
+
+    async selectLabSupplier(supplierName, isCustom = false) {
+        const clean = this.capitalizeFirstLetter(supplierName);
+        if (!clean) return;
+        this.invDraft.supplier_name = clean;
+        this.invSupplierDropdownOpen = false;
+        this.invSupplierQuery = '';
+
+        const supRep = this.invSupplierLastRep && this.invSupplierLastRep[clean.toLowerCase()];
+        if (supRep) {
+            this.invDraft.supplier_representative = supRep;
+        }
+        if (isCustom) {
+            await this.persistLabDropdownOption('suppliers', clean);
+        }
+    },
+
+    openSupplyComposer() {
+        this.invEditingIndex = null;
+        this.invValidationError = '';
+        this.invAutofillNotice = '';
+        this.invAdvancedOpen = false;
+        this.invBrandDropdownOpen = false;
+        this.invSupplierDropdownOpen = false;
+        this.invRepDropdownOpen = false;
+        this.invInvoiceDropdownOpen = false;
+        this.invComposerOpen = true;
+        this.invItemDropdownOpen = !this.invDraft.item_name;
+        this.$nextTick(() => {
+            window.lucide?.createIcons();
+            if (!this.invDraft.item_name) {
+                this.$refs.composerItemSearch?.focus();
+            } else {
+                this.$refs.composerLotInput?.focus();
+            }
+        });
+    },
+
+    closeSupplyComposer() {
+        this.invComposerOpen = false;
+        this.invItemDropdownOpen = false;
+        this.invBrandDropdownOpen = false;
+        this.invSupplierDropdownOpen = false;
+        this.invRepDropdownOpen = false;
+        this.invInvoiceDropdownOpen = false;
+        if (this.invEditingIndex !== null) {
+            this.cancelSupplyEdit();
+        }
+    },
+
+    saveSupplyToList(keepOpen = false) {
+        const itemClean = this.capitalizeFirstLetter(this.invDraft.item_name);
+        if (!itemClean) {
+            this.invValidationError = 'Please select or enter a reagent / consumable name before saving to the list.';
+            this.invItemDropdownOpen = true;
+            this.$nextTick(() => this.$refs.composerItemSearch?.focus());
+            return;
+        }
+        this.invValidationError = '';
+
         const now = new Date();
         const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
-        this.receivedSupplies.push({
-            item_name: '',
-            category: 'Biochemistry Reagent',
-            brand: '',
-            quantity: 1,
-            unit: 'Box',
-            lot_number: 'LOT-' + Math.floor(1000 + Math.random() * 9000),
-            expiry_date: '',
-            storage_condition: 'Cold Chain (2°C - 8°C)',
-            package_condition: 'Intact & Cold Chain Maintained',
+
+        const brandClean = this.capitalizeFirstLetter(this.invDraft.brand);
+        const supplierClean = this.capitalizeFirstLetter(this.invDraft.supplier_name);
+        const repClean = this.capitalizeWordsLive(String(this.invDraft.supplier_representative || '').replace(/\s+/g, ' ').trim());
+        const invoiceClean = String(this.invDraft.invoice_po_ref || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        const lotClean = String(this.invDraft.lot_number || '').replace(/\s+/g, ' ').trim().toUpperCase();
+        const resolvedCategory = this.invDraft.category || this.inferLabCategory(itemClean);
+
+        const payload = {
+            item_name: itemClean,
+            category: resolvedCategory,
+            brand: brandClean,
+            quantity: Number(this.invDraft.quantity) > 0 ? Number(this.invDraft.quantity) : 1,
+            unit: this.invDraft.unit || 'Kit',
+            lot_number: lotClean || ('LOT-' + Math.floor(1000 + Math.random() * 9000)),
+            expiry_date: this.invDraft.expiry_date || '',
+            storage_condition: this.invDraft.storage_condition || 'Cold Chain (2°C - 8°C)',
+            package_condition: this.invDraft.package_condition || 'Intact & Cold Chain Maintained',
             who_received: this.currentUser,
             received_date: this.reportDate + ' ' + timeStr,
-            supplier_name: '',
-            supplier_representative: '',
-            invoice_po_ref: '',
-            acceptance_status: 'Accepted & Stocked'
-        });
+            supplier_name: supplierClean,
+            supplier_representative: repClean,
+            invoice_po_ref: invoiceClean,
+            acceptance_status: this.invDraft.acceptance_status || 'Accepted & Stocked'
+        };
+
+        if (this.invEditingIndex !== null && this.receivedSupplies[this.invEditingIndex]) {
+            this.receivedSupplies.splice(this.invEditingIndex, 1, payload);
+            this.invEditingIndex = null;
+        } else {
+            this.receivedSupplies.push(payload);
+        }
+
+        // Update history caches so selecting this item or supplier next time auto-fills immediately
+        const itemKey = itemClean.toLowerCase();
+        this.invLastByItem[itemKey] = {
+            item_name: itemClean,
+            category: resolvedCategory,
+            brand: brandClean,
+            unit: payload.unit,
+            quantity: payload.quantity,
+            storage_condition: payload.storage_condition,
+            package_condition: payload.package_condition,
+            supplier_name: supplierClean,
+            supplier_representative: repClean,
+            acceptance_status: payload.acceptance_status
+        };
+        try {
+            localStorage.setItem('kfh_lab_item_history', JSON.stringify(this.invLastByItem));
+        } catch (e) {}
+
+        if (repClean) this.rememberRepName(repClean, true);
+        if (invoiceClean) this.rememberInvoiceRef(invoiceClean, true);
+
+        // Persist any new custom options to settings catalog asynchronously
+        this.persistLabDropdownOption('inventory_items', itemClean);
+        if (brandClean) this.persistLabDropdownOption('brands', brandClean);
+        if (supplierClean) this.persistLabDropdownOption('suppliers', supplierClean);
+
+        // Reset item-specific fields while optionally keeping delivery invoice & supplier for multi-item deliveries
+        const keepSup = this.invDraft.keepSupplierForNext;
+        this.invDraft.item_name = '';
+        this.invDraft.lot_number = '';
+        this.invDraft.expiry_date = '';
+        this.invDraft.quantity = 1;
+        this.invAutofillNotice = '';
+        if (!keepSup) {
+            this.invDraft.supplier_name = '';
+            this.invDraft.supplier_representative = '';
+            this.invDraft.invoice_po_ref = '';
+        }
+
+        this.performAutosave();
+        if (keepOpen) {
+            this.invItemDropdownOpen = true;
+            this.$nextTick(() => {
+                window.lucide?.createIcons();
+                this.$refs.composerItemSearch?.focus();
+            });
+        } else {
+            this.invComposerOpen = false;
+            this.invItemDropdownOpen = false;
+            this.$nextTick(() => window.lucide?.createIcons());
+        }
+    },
+
+    editSupplyFromList(index) {
+        const row = this.receivedSupplies[index];
+        if (!row) return;
+        this.invEditingIndex = index;
+        this.invDraft.item_name = row.item_name || '';
+        this.invDraft.category = row.category || this.inferLabCategory(row.item_name || '');
+        this.invDraft.brand = row.brand || '';
+        this.invDraft.quantity = Number(row.quantity) || 1;
+        this.invDraft.unit = row.unit || 'Kit';
+        this.invDraft.lot_number = row.lot_number || '';
+        this.invDraft.expiry_date = row.expiry_date || '';
+        this.invDraft.storage_condition = row.storage_condition || 'Cold Chain (2°C - 8°C)';
+        this.invDraft.package_condition = row.package_condition || 'Intact & Cold Chain Maintained';
+        this.invDraft.supplier_name = row.supplier_name || '';
+        this.invDraft.supplier_representative = row.supplier_representative || '';
+        this.invDraft.invoice_po_ref = row.invoice_po_ref || '';
+        this.invDraft.acceptance_status = row.acceptance_status || 'Accepted & Stocked';
+        this.invAutofillNotice = 'Editing Item #' + (index + 1) + ' — click "Update Item in List" to apply changes.';
+        this.invValidationError = '';
+        this.invItemDropdownOpen = false;
+        this.invAdvancedOpen = false;
+        this.invComposerOpen = true;
         this.$nextTick(() => window.lucide?.createIcons());
+    },
+
+    duplicateSupply(index) {
+        const row = this.receivedSupplies[index];
+        if (!row) return;
+        this.invEditingIndex = null;
+        this.invDraft.item_name = row.item_name || '';
+        this.invDraft.category = row.category || this.inferLabCategory(row.item_name || '');
+        this.invDraft.brand = row.brand || '';
+        this.invDraft.quantity = Number(row.quantity) || 1;
+        this.invDraft.unit = row.unit || 'Kit';
+        this.invDraft.lot_number = '';
+        this.invDraft.expiry_date = '';
+        this.invDraft.storage_condition = row.storage_condition || 'Cold Chain (2°C - 8°C)';
+        this.invDraft.package_condition = row.package_condition || 'Intact & Cold Chain Maintained';
+        this.invDraft.supplier_name = row.supplier_name || '';
+        this.invDraft.supplier_representative = row.supplier_representative || '';
+        this.invDraft.invoice_po_ref = row.invoice_po_ref || '';
+        this.invDraft.acceptance_status = row.acceptance_status || 'Accepted & Stocked';
+        this.invAutofillNotice = 'Cloned item details — enter new Lot # and Expiry, then save.';
+        this.invValidationError = '';
+        this.invItemDropdownOpen = false;
+        this.invAdvancedOpen = false;
+        this.invComposerOpen = true;
+        this.$nextTick(() => {
+            window.lucide?.createIcons();
+            this.$refs.composerLotInput?.focus();
+        });
+    },
+
+    cancelSupplyEdit() {
+        this.invEditingIndex = null;
+        this.invDraft.item_name = '';
+        this.invDraft.lot_number = '';
+        this.invDraft.expiry_date = '';
+        this.invAutofillNotice = '';
+        this.invValidationError = '';
+        this.invComposerOpen = false;
+    },
+
+    addReceivedSupply() {
+        this.saveSupplyToList();
     },
     removeReceivedSupply(index) {
         this.receivedSupplies.splice(index, 1);
+        if (this.invEditingIndex === index) {
+            this.cancelSupplyEdit();
+        } else if (this.invEditingIndex !== null && this.invEditingIndex > index) {
+            this.invEditingIndex--;
+        }
+        this.performAutosave();
     },
 
     addNilItem() {
@@ -356,6 +1096,43 @@ function laboratoryReportForm() {
     },
 
     // Computed Properties
+    get isOutsideWalkinConflict() {
+        return this.hasReceptionReport && parseInt(this.walkinPts || 0) !== parseInt(this.receptionOutsideLab || 0);
+    },
+    get outsideWalkinVariance() {
+        return Math.abs(parseInt(this.walkinPts || 0) - parseInt(this.receptionOutsideLab || 0));
+    },
+    onWalkinPtsInput(rawValue) {
+        const parsed = Math.max(0, parseInt(rawValue, 10) || 0);
+        this.walkinPts = parsed;
+        if (this.hasReceptionReport) {
+            this.walkinManualOverride = (parsed !== parseInt(this.receptionOutsideLab || 0));
+        } else {
+            this.walkinManualOverride = parsed > 0;
+        }
+        this.performAutosave();
+    },
+    syncWalkinFromReception(forceReset = false) {
+        if (!this.hasReceptionReport) return;
+        this.walkinPts = Math.max(0, parseInt(this.receptionOutsideLab || 0));
+        if (forceReset) {
+            this.walkinManualOverride = false;
+        }
+        this.performAutosave();
+    },
+    async refreshReceptionOutsideSync() {
+        try {
+            const url = '{{ route("reports.lab.reception-outside-sync") }}?date=' + encodeURIComponent(this.reportDate);
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            if (!res.ok) return;
+            const payload = await res.json();
+            this.hasReceptionReport = Boolean(payload.has_reception_report);
+            this.receptionOutsideLab = Math.max(0, parseInt(payload.reception_outside_lab || 0));
+            if (this.hasReceptionReport && !this.walkinManualOverride) {
+                this.walkinPts = this.receptionOutsideLab;
+            }
+        } catch (e) {}
+    },
     get totalOutsidePts() {
         return parseInt(this.walkinPts || 0) + parseInt(this.partnerPts || 0);
     },
@@ -571,6 +1348,15 @@ function laboratoryReportForm() {
 
     init() {
         this.restoreAutosave();
+        if (this.hasReceptionReport && !this.walkinManualOverride) {
+            this.walkinPts = this.receptionOutsideLab;
+        }
+        this.refreshReceptionOutsideSync();
+        this.initLabInventoryHistory();
+        this.initOperationsHelpers();
+        if (this.activeSection !== 'daily-report' && this.viewMode === 'paper') {
+            this.viewMode = 'guided';
+        }
     },
 
     restoreAutosave() {
@@ -604,6 +1390,7 @@ function laboratoryReportForm() {
                 ipdPts: this.ipdPts,
                 ipdTests: this.ipdTests,
                 walkinPts: this.walkinPts,
+                walkinManualOverride: this.walkinManualOverride,
                 partnerPts: this.partnerPts,
                 outsideTests: this.outsideTests,
                 partners: this.partners,
@@ -678,7 +1465,32 @@ function laboratoryReportForm() {
      @input.debounce.1000ms="performAutosave()"
      @change.debounce.1000ms="performAutosave()"
      x-on:switch-lab-tab.window="setSection($event.detail)"
+     @focus.window="refreshReceptionOutsideSync()"
      class="max-w-7xl mx-auto space-y-6">
+    @include('reports.forms.partials.history-freeze-and-audit', [
+        'departmentSlug' => 'laboratory',
+        'submitFormId' => 'lab-submit-form',
+        'mode' => $mode,
+        'date' => $date,
+        'shift' => $shift,
+        'report' => $report ?? null,
+        'editHistory' => $editHistory ?? null,
+    ])
+
+    {{-- Cross-Department Conflict Alerts (Reception Outside Lab vs Laboratory Outside Walk-Ins) --}}
+    @if(!empty($crossDeptAlerts ?? []))
+        <div class="no-print space-y-2">
+            @foreach($crossDeptAlerts as $alert)
+                <div class="p-3.5 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-800 flex items-start gap-3 text-xs text-rose-800 dark:text-rose-200">
+                    <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+                    <div>
+                        <div class="font-bold">{{ $alert['title'] }}</div>
+                        <p class="mt-0.5">{{ $alert['message'] }}</p>
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    @endif
 
     {{-- ═══════════════════════════════════════════════════════════
          UNIFIED SECONDARY CONTROL HEADER & SECTION NAVIGATION
@@ -746,6 +1558,7 @@ function laboratoryReportForm() {
 
                 <!-- Action Buttons: Save Draft & Save & Preview Report -->
                 <div class="flex items-center gap-1.5">
+                    @include('reports.forms.partials.shift-readiness', ['departmentSlug' => 'laboratory'])
                     <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Save draft without submitting">
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span class="hidden sm:inline">Save Draft</span>
@@ -891,6 +1704,7 @@ function laboratoryReportForm() {
         <input type="hidden" name="form_data[section_a_volume][ipd_patients]" :value="ipdPts">
         <input type="hidden" name="form_data[section_a_volume][ipd_tests]" :value="ipdTests">
         <input type="hidden" name="form_data[section_a_volume][outside_walkin_pts]" :value="walkinPts">
+        <input type="hidden" name="form_data[section_a_volume][outside_walkin_manually_edited]" :value="walkinManualOverride ? 1 : 0">
         <input type="hidden" name="form_data[section_a_volume][outside_partner_pts]" :value="partnerPts">
         <input type="hidden" name="form_data[section_a_volume][outside_patients]" :value="totalOutsidePts">
         <input type="hidden" name="form_data[section_a_volume][outside_tests]" :value="outsideTests">
@@ -1063,12 +1877,7 @@ function laboratoryReportForm() {
                     </div>
                     <div>
                         <span class="font-bold text-[var(--hc-text)]">DUTY PERIOD:</span>
-                        <select x-model="shift" @change="changeShift($event.target.value)" class="paper-input ml-2 font-semibold text-xs">
-                            <option value="Morning">Morning Shift (08:00 - 14:00)</option>
-                            <option value="Afternoon">Noon Shift (14:00 - 21:00)</option>
-                            <option value="Night">Night Shift (21:00 - 08:00)</option>
-                            <option value="24-Hour Daily Summary">24-Hour Daily Summary</option>
-                        </select>
+                        <span class="ml-2 font-mono font-bold text-xs text-[var(--hc-text)]" x-text="shift"></span>
                     </div>
                     <div class="flex items-center gap-1.5">
                         <span class="font-bold text-[var(--hc-text)]">LAB TECHNOLOGIST:</span>
@@ -1278,6 +2087,16 @@ function laboratoryReportForm() {
 
             <!-- Modal Body: Real-time A4 Paper Document Preview -->
             <div class="p-4 sm:p-6 overflow-y-auto bg-[var(--hc-surface-alt)] flex-1">
+                <template x-if="isOutsideWalkinConflict">
+                    <div class="max-w-4xl mx-auto mb-4 p-3.5 rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 font-semibold">
+                        <span class="flex items-center gap-2">
+                            <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                            <span x-text="'Conflict Warning: Reception registered ' + receptionOutsideLab + ' Outside Lab patient(s), while Laboratory has ' + walkinPts + ' entered (variance: ' + outsideWalkinVariance + '). Submitting with mismatched numbers will alert Reception, Admin & Analytics Officer.'"></span>
+                        </span>
+                        <button type="button" @click="syncWalkinFromReception(true)" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-bold hover:bg-amber-700 cursor-pointer shrink-0"
+                                x-text="'Match Reception (' + receptionOutsideLab + ')'"></button>
+                    </div>
+                </template>
                 <div class="paper-container mb-4">
                     <div class="paper-sheet shadow-md">
                         
@@ -1420,11 +2239,11 @@ function laboratoryReportForm() {
 
                             <!-- Inventory Intake -->
                             <div class="p-4 space-y-2 text-xs">
-                                <span class="font-bold uppercase tracking-wider text-[var(--hc-text)]">MODULE 4: INVENTORY INTAKE</span>
+                                <span class="font-bold uppercase tracking-wider text-[var(--hc-text)]">MODULE 4: INVENTORY INTAKE (SECTION G)</span>
                                 <div class="space-y-1">
                                     <div class="flex items-center justify-between py-1 border-b border-[var(--hc-border)]">
                                         <span>Received Shipments:</span>
-                                        <span class="font-bold font-mono text-[var(--color-primary)]" x-text="receivedSupplies.length + ' lots'"></span>
+                                        <span class="font-bold font-mono text-[var(--color-primary)]" x-text="receivedSupplies.length + ' items'"></span>
                                     </div>
                                     <div class="flex items-center justify-between py-1 border-b border-[var(--hc-border)]">
                                         <span>Stockout Reagents:</span>
@@ -1435,6 +2254,20 @@ function laboratoryReportForm() {
                                         <span class="font-bold uppercase font-mono text-[10px] text-[var(--hc-success)]" x-text="operationalUrgency"></span>
                                     </div>
                                 </div>
+                                <template x-if="receivedSupplies.length > 0">
+                                    <div class="mt-2 pt-2 border-t border-[var(--hc-border)] space-y-1 max-h-36 overflow-y-auto">
+                                        <template x-for="(item, rIdx) in receivedSupplies" :key="'prev-inv-'+rIdx">
+                                            <div class="flex items-center justify-between gap-2 text-[11px] bg-[var(--hc-surface-alt)] px-2 py-1 rounded">
+                                                <div class="truncate">
+                                                    <span class="font-bold text-[var(--hc-text)]" x-text="item.item_name"></span>
+                                                    <span class="text-[var(--hc-text-muted)]" x-show="item.brand" x-text="' (' + item.brand + ')'"></span>
+                                                </div>
+                                                <div class="shrink-0 font-mono text-[10px] font-bold text-[var(--color-primary)]"
+                                                     x-text="item.quantity + ' ' + item.unit + (item.lot_number ? ' · ' + item.lot_number : '')"></div>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </template>
                             </div>
                         </div>
 
@@ -1469,6 +2302,402 @@ function laboratoryReportForm() {
                     <button type="button" @click="submitAndApprove()" class="btn btn-primary font-bold">
                         <i data-lucide="send" class="w-4 h-4"></i>
                         <span>Approve &amp; Submit Official Report</span>
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    {{-- ═══════════════════════════════════════════════════════════
+         MINIMALIST SUPPLY INTAKE COMPOSER MODAL (SECTION G)
+         ═══════════════════════════════════════════════════════════ --}}
+    <div x-show="invComposerOpen" x-cloak
+         @keydown.escape.window="if (invComposerOpen && !invItemDropdownOpen && !invBrandDropdownOpen && !invSupplierDropdownOpen) { closeSupplyComposer(); }"
+         class="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 z-50 text-left"
+         x-transition:enter="transition ease-out duration-150"
+         x-transition:enter-start="opacity-0"
+         x-transition:enter-end="opacity-100">
+
+        <div @click.outside="closeSupplyComposer()"
+             class="w-full max-w-lg rounded-2xl border border-[var(--hc-border)] bg-[var(--hc-surface)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+             x-transition:enter="transition ease-out duration-150"
+             x-transition:enter-start="opacity-0 scale-95 translate-y-2"
+             x-transition:enter-end="opacity-100 scale-100 translate-y-0">
+
+            {{-- Clean Modal Header --}}
+            <div class="px-5 py-4 border-b border-[var(--hc-border)] bg-[var(--hc-surface-alt)] flex items-center justify-between gap-3 shrink-0">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                         :class="invEditingIndex !== null ? 'bg-amber-500/15 text-amber-600' : 'bg-[var(--color-primary)] text-white'">
+                        <i data-lucide="package-plus" class="w-4.5 h-4.5"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-sm font-bold text-[var(--hc-text)]"
+                            x-text="invEditingIndex !== null ? ('Edit Supply Item #' + (invEditingIndex + 1)) : 'Log Received Supply'"></h3>
+                        <p class="text-[11px] text-[var(--hc-text-muted)]"
+                           x-text="invCatalog.length + ' reagents & consumables · Auto-categorized'"></p>
+                    </div>
+                </div>
+                <button type="button"
+                        @click="closeSupplyComposer()"
+                        class="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--hc-text-muted)] hover:bg-[var(--hc-border)]/40 hover:text-[var(--hc-text)] transition cursor-pointer"
+                        title="Close">
+                    &times;
+                </button>
+            </div>
+
+            {{-- Organized Vertical Form Body --}}
+            <div class="p-5 overflow-y-auto space-y-4 text-xs">
+
+                {{-- Auto-fill / Validation feedback --}}
+                <template x-if="invAutofillNotice">
+                    <div class="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2 text-[11px]">
+                        <span class="flex items-center gap-1.5 font-medium">
+                            <i data-lucide="sparkles" class="w-3.5 h-3.5 shrink-0"></i>
+                            <span x-text="invAutofillNotice"></span>
+                        </span>
+                        <button type="button" @click="invAutofillNotice = ''" class="font-bold opacity-70 hover:opacity-100">&times;</button>
+                    </div>
+                </template>
+
+                <template x-if="invValidationError">
+                    <div class="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 flex items-center gap-1.5 text-[11px] font-semibold">
+                        <i data-lucide="alert-circle" class="w-3.5 h-3.5 shrink-0"></i>
+                        <span x-text="invValidationError"></span>
+                    </div>
+                </template>
+
+                {{-- 1. Reagent / Kit / Consumable Smart Dropdown --}}
+                <div class="relative" @click.outside="invItemDropdownOpen = false">
+                    <label class="hc-label flex items-center justify-between">
+                        <span>Reagent, Kit or Consumable *</span>
+                        <span class="text-[10px] font-normal text-[var(--hc-text-muted)]">Smart search (e.g. cbc, tsh, edta)</span>
+                    </label>
+                    <button type="button"
+                            @click="invItemDropdownOpen = !invItemDropdownOpen; if (invItemDropdownOpen) { $nextTick(() => $refs.composerItemSearch?.focus()); }"
+                            class="hc-input w-full text-left flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer py-2.5">
+                        <span class="truncate"
+                              :class="invDraft.item_name ? 'text-[var(--hc-text)]' : 'text-[var(--hc-text-muted)] font-normal'"
+                              x-text="invDraft.item_name || 'Search 135-test catalog or type custom item...'"></span>
+                        <i data-lucide="search" class="w-3.5 h-3.5 text-[var(--hc-text-muted)] shrink-0"></i>
+                    </button>
+
+                    <div x-show="invItemDropdownOpen" x-cloak
+                         class="absolute left-0 right-0 mt-1.5 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface)] shadow-2xl z-50 overflow-hidden">
+                        <div class="p-2 border-b border-[var(--hc-border)] bg-[var(--hc-surface-alt)]">
+                            <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--hc-border)] bg-[var(--hc-surface)]">
+                                <i data-lucide="search" class="w-3.5 h-3.5 text-[var(--hc-text-muted)] shrink-0"></i>
+                                <input type="text"
+                                       x-ref="composerItemSearch"
+                                       x-model="invItemQuery"
+                                       @keydown.enter.prevent="
+                                           const matches = filteredLabCatalogItems();
+                                           if (matches.length > 0) { onLabItemSelected(matches[0].item_name, false); }
+                                           else if (invItemQuery.trim()) { onLabItemSelected(invItemQuery, true); }
+                                       "
+                                       @keydown.escape.stop="invItemDropdownOpen = false"
+                                       class="w-full bg-transparent text-xs text-[var(--hc-text)] outline-none"
+                                       placeholder="Type test name, reagent or acronym...">
+                                <button type="button" x-show="invItemQuery" @click="invItemQuery = ''" class="text-xs text-[var(--hc-text-muted)] hover:text-[var(--hc-text)]">&times;</button>
+                            </div>
+                        </div>
+
+                        <div class="max-h-60 overflow-y-auto divide-y divide-[var(--hc-border)]/50">
+                            <template x-for="entry in filteredLabCatalogItems()" :key="'modal-item-'+entry.item_name">
+                                <button type="button"
+                                        @click="onLabItemSelected(entry.item_name, false)"
+                                        class="w-full text-left px-3 py-2 hover:bg-[var(--color-primary)]/10 transition flex items-start justify-between gap-2 cursor-pointer">
+                                    <div class="min-w-0">
+                                        <div class="text-xs font-bold text-[var(--hc-text)] truncate" x-text="entry.item_name"></div>
+                                        <div class="text-[10px] text-[var(--hc-text-muted)] truncate mt-0.5">
+                                            <span class="font-semibold" x-text="entry.default_brand"></span>
+                                            <span x-show="entry.related_tests && entry.related_tests.length"> &bull; <span x-text="Array.isArray(entry.related_tests) ? entry.related_tests.slice(0, 3).join(', ') : entry.related_tests"></span></span>
+                                        </div>
+                                    </div>
+                                    <div class="flex flex-col items-end gap-0.5 shrink-0">
+                                        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-[var(--hc-text-muted)]"
+                                              x-text="entry.category"></span>
+                                        <span x-show="invLastByItem && invLastByItem[entry.item_name.toLowerCase()]"
+                                              class="text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
+                                            Auto-fill ready
+                                        </span>
+                                    </div>
+                                </button>
+                            </template>
+
+                            <template x-if="invItemQuery.trim() && !invCatalog.some(c => c.item_name.toLowerCase() === invItemQuery.trim().toLowerCase())">
+                                <button type="button"
+                                        @click="onLabItemSelected(invItemQuery, true)"
+                                        class="w-full text-left px-3 py-2.5 bg-[var(--color-primary)]/5 hover:bg-[var(--color-primary)]/15 text-xs font-bold text-[var(--color-primary)] flex items-center gap-2 cursor-pointer">
+                                    <i data-lucide="plus-circle" class="w-4 h-4 shrink-0"></i>
+                                    <span>Save &amp; Use Custom: "<span x-text="capitalizeFirstLetter(invItemQuery)"></span>"</span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- 2. Category (Auto) --}}
+                <div>
+                    <label class="hc-label flex items-center justify-between">
+                        <span>Category</span>
+                        <span class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">Auto-categorized</span>
+                    </label>
+                    <select x-model="invDraft.category" class="hc-input hc-select text-xs font-semibold">
+                        <template x-for="cat in invCategories" :key="'mcat-'+cat">
+                            <option :value="cat" x-text="cat"></option>
+                        </template>
+                    </select>
+                </div>
+
+                {{-- 3. Brand / Maker Smart Picker --}}
+                <div class="relative" @click.outside="invBrandDropdownOpen = false">
+                    <label class="hc-label flex items-center justify-between">
+                        <span>Brand / Maker</span>
+                        <span class="text-[10px] font-normal text-[var(--hc-text-muted)]">Auto-filled from history</span>
+                    </label>
+                    <button type="button"
+                            @click="invBrandDropdownOpen = !invBrandDropdownOpen; if (invBrandDropdownOpen) { $nextTick(() => $refs.composerBrandSearch?.focus()); }"
+                            class="hc-input w-full text-left flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer">
+                        <span class="truncate"
+                              :class="invDraft.brand ? 'text-[var(--hc-text)]' : 'text-[var(--hc-text-muted)] font-normal'"
+                              x-text="invDraft.brand || 'Select brand (Mindray, Getein, Finecare...)'"></span>
+                        <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[var(--hc-text-muted)] shrink-0"></i>
+                    </button>
+
+                    <div x-show="invBrandDropdownOpen" x-cloak
+                         class="absolute left-0 right-0 mt-1 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface)] shadow-2xl z-50 overflow-hidden">
+                        <div class="p-2 border-b border-[var(--hc-border)] bg-[var(--hc-surface-alt)]">
+                            <input type="text"
+                                   x-ref="composerBrandSearch"
+                                   x-model="invBrandQuery"
+                                   @keydown.enter.prevent="
+                                       const matches = filteredLabBrands();
+                                       if (matches.length > 0) { selectLabBrand(matches[0], false); }
+                                       else if (invBrandQuery.trim()) { selectLabBrand(invBrandQuery, true); }
+                                   "
+                                   @keydown.escape.stop="invBrandDropdownOpen = false"
+                                   class="hc-input text-xs py-1.5"
+                                   placeholder="Search or add brand...">
+                        </div>
+                        <div class="max-h-48 overflow-y-auto divide-y divide-[var(--hc-border)]/40">
+                            <template x-for="b in filteredLabBrands()" :key="'mbrand-'+b">
+                                <button type="button"
+                                        @click="selectLabBrand(b, false)"
+                                        class="w-full text-left px-3 py-1.5 text-xs font-medium hover:bg-[var(--color-primary)]/10 flex items-center justify-between cursor-pointer"
+                                        :class="invDraft.brand.toLowerCase() === b.toLowerCase() ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-bold' : 'text-[var(--hc-text)]'">
+                                    <span x-text="b"></span>
+                                    <span x-show="invDraft.brand.toLowerCase() === b.toLowerCase()" class="text-[10px]">Selected</span>
+                                </button>
+                            </template>
+                            <template x-if="invBrandQuery.trim() && !invBrands.some(b => b.toLowerCase() === invBrandQuery.trim().toLowerCase())">
+                                <button type="button"
+                                        @click="selectLabBrand(invBrandQuery, true)"
+                                        class="w-full text-left px-3 py-2 text-xs font-bold text-[var(--color-primary)] bg-[var(--color-primary)]/5 hover:bg-[var(--color-primary)]/15 flex items-center gap-1.5 cursor-pointer">
+                                    <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
+                                    <span>Save Brand: "<span x-text="capitalizeFirstLetter(invBrandQuery)"></span>"</span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- 4. Lot / Batch #, Expiry Date, Quantity & Unit --}}
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="hc-label text-[var(--color-primary)]">Lot / Batch #</label>
+                        <input type="text"
+                               x-ref="composerLotInput"
+                               x-model="invDraft.lot_number"
+                               @input="invDraft.lot_number = $event.target.value.toUpperCase()"
+                               class="hc-input font-mono text-xs font-bold uppercase border-[var(--color-primary)]/40"
+                               placeholder="LOT-2026-01">
+                    </div>
+                    <div>
+                        <label class="hc-label text-[var(--color-primary)]">Expiry Date</label>
+                        <input type="date"
+                               x-model="invDraft.expiry_date"
+                               class="hc-input font-mono text-xs font-semibold border-[var(--color-primary)]/40">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="hc-label">Quantity</label>
+                        <input type="number" min="1" x-model.number="invDraft.quantity" class="hc-input text-center font-bold text-xs" placeholder="1">
+                    </div>
+                    <div>
+                        <label class="hc-label">Unit</label>
+                        <select x-model="invDraft.unit" class="hc-input hc-select text-xs">
+                            <template x-for="u in unitOptions" :key="'munit-'+u">
+                                <option :value="u" x-text="u"></option>
+                            </template>
+                        </select>
+                    </div>
+                </div>
+
+                {{-- 5. Supplier / Vendor Company --}}
+                <div class="relative" @click.outside="invSupplierDropdownOpen = false">
+                    <label class="hc-label">Supplier / Vendor Company</label>
+                    <button type="button"
+                            @click="invSupplierDropdownOpen = !invSupplierDropdownOpen; if (invSupplierDropdownOpen) { $nextTick(() => $refs.composerSupplierSearch?.focus()); }"
+                            class="hc-input w-full text-left flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer">
+                        <span class="truncate"
+                              :class="invDraft.supplier_name ? 'text-[var(--hc-text)]' : 'text-[var(--hc-text-muted)] font-normal'"
+                              x-text="invDraft.supplier_name || 'Select supplier company...'"></span>
+                        <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[var(--hc-text-muted)] shrink-0"></i>
+                    </button>
+
+                    <div x-show="invSupplierDropdownOpen" x-cloak
+                         class="absolute left-0 right-0 mt-1 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface)] shadow-2xl z-50 overflow-hidden">
+                        <div class="p-2 border-b border-[var(--hc-border)] bg-[var(--hc-surface-alt)]">
+                            <input type="text"
+                                   x-ref="composerSupplierSearch"
+                                   x-model="invSupplierQuery"
+                                   @keydown.enter.prevent="
+                                       const matches = filteredLabSuppliers();
+                                       if (matches.length > 0) { selectLabSupplier(matches[0], false); }
+                                       else if (invSupplierQuery.trim()) { selectLabSupplier(invSupplierQuery, true); }
+                                   "
+                                   @keydown.escape.stop="invSupplierDropdownOpen = false"
+                                   class="hc-input text-xs py-1.5"
+                                   placeholder="Search or add supplier...">
+                        </div>
+                        <div class="max-h-48 overflow-y-auto divide-y divide-[var(--hc-border)]/40">
+                            <template x-for="sup in filteredLabSuppliers()" :key="'msup-'+sup">
+                                <button type="button"
+                                        @click="selectLabSupplier(sup, false)"
+                                        class="w-full text-left px-3 py-1.5 text-xs font-medium hover:bg-[var(--color-primary)]/10 flex items-center justify-between gap-2 cursor-pointer"
+                                        :class="invDraft.supplier_name.toLowerCase() === sup.toLowerCase() ? 'bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-bold' : 'text-[var(--hc-text)]'">
+                                    <span class="truncate" x-text="sup"></span>
+                                    <span x-show="invSupplierLastRep && invSupplierLastRep[sup.toLowerCase()]"
+                                          class="text-[10px] text-[var(--hc-text-muted)] shrink-0"
+                                          x-text="invSupplierLastRep[sup.toLowerCase()]"></span>
+                                </button>
+                            </template>
+                            <template x-if="invSupplierQuery.trim() && !invSuppliers.some(s => s.toLowerCase() === invSupplierQuery.trim().toLowerCase())">
+                                <button type="button"
+                                        @click="selectLabSupplier(invSupplierQuery, true)"
+                                        class="w-full text-left px-3 py-2 text-xs font-bold text-[var(--color-primary)] bg-[var(--color-primary)]/5 hover:bg-[var(--color-primary)]/15 flex items-center gap-1.5 cursor-pointer">
+                                    <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
+                                    <span>Save Supplier: "<span x-text="capitalizeFirstLetter(invSupplierQuery)"></span>"</span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- 6. Supplier Representative & Invoice / PO # (Vertical Stack, Autosave + Auto-Cap) --}}
+                <div class="relative" @click.outside="invRepDropdownOpen = false">
+                    <label class="hc-label flex items-center justify-between">
+                        <span>Supplier Representative</span>
+                        <span class="text-[10px] text-emerald-600 font-semibold">AutoCap &bull; Saved</span>
+                    </label>
+                    <input type="text"
+                           x-model="invDraft.supplier_representative"
+                           @focus="invRepDropdownOpen = true"
+                           @input="onRepInput()"
+                           @blur="onRepBlur()"
+                           class="hc-input text-xs font-medium"
+                           placeholder="e.g. Hassan Warsame">
+
+                    <div x-show="invRepDropdownOpen && filteredRecentReps().length > 0" x-cloak
+                         class="absolute left-0 right-0 mt-1 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface)] shadow-xl z-50 max-h-36 overflow-y-auto divide-y divide-[var(--hc-border)]/40">
+                        <template x-for="rep in filteredRecentReps()" :key="'mrep-'+rep">
+                            <button type="button"
+                                    @mousedown.prevent="invDraft.supplier_representative = rep; invRepDropdownOpen = false"
+                                    class="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--color-primary)]/10 text-[var(--hc-text)] cursor-pointer"
+                                    x-text="rep"></button>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="relative" @click.outside="invInvoiceDropdownOpen = false">
+                    <label class="hc-label flex items-center justify-between">
+                        <span>Invoice / PO / Delivery Note #</span>
+                        <span class="text-[10px] text-emerald-600 font-semibold">CAPS &bull; Saved</span>
+                    </label>
+                    <input type="text"
+                           x-model="invDraft.invoice_po_ref"
+                           @focus="invInvoiceDropdownOpen = true"
+                           @input="onInvoiceInput()"
+                           @blur="onInvoiceBlur()"
+                           class="hc-input font-mono text-xs font-semibold uppercase"
+                           placeholder="PO-2026-001">
+
+                    <div x-show="invInvoiceDropdownOpen && filteredRecentInvoices().length > 0" x-cloak
+                         class="absolute left-0 right-0 mt-1 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface)] shadow-xl z-50 max-h-36 overflow-y-auto divide-y divide-[var(--hc-border)]/40">
+                        <template x-for="ref in filteredRecentInvoices()" :key="'minvref-'+ref">
+                            <button type="button"
+                                    @mousedown.prevent="invDraft.invoice_po_ref = ref; invInvoiceDropdownOpen = false"
+                                    class="w-full text-left px-3 py-1.5 text-xs font-mono hover:bg-[var(--color-primary)]/10 text-[var(--hc-text)] cursor-pointer"
+                                    x-text="ref"></button>
+                        </template>
+                    </div>
+                </div>
+
+                {{-- 7. Expandable Minimalist Section: Storage, QC Status & Batch Options --}}
+                <div class="rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] overflow-hidden">
+                    <button type="button"
+                            @click="invAdvancedOpen = !invAdvancedOpen"
+                            class="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-[var(--hc-border)]/20 transition cursor-pointer">
+                        <div class="min-w-0">
+                            <div class="text-[11px] font-bold text-[var(--hc-text)]">Storage, QC Status &amp; Delivery Options</div>
+                            <div class="text-[10px] text-[var(--hc-text-muted)] truncate"
+                                 x-text="invDraft.storage_condition + ' · ' + invDraft.acceptance_status"></div>
+                        </div>
+                        <i data-lucide="chevron-down"
+                           class="w-4 h-4 text-[var(--hc-text-muted)] shrink-0 transition-transform"
+                           :class="invAdvancedOpen ? 'rotate-180' : ''"></i>
+                    </button>
+
+                    <div x-show="invAdvancedOpen" x-cloak class="px-3.5 pb-3.5 pt-2 border-t border-[var(--hc-border)] space-y-3 bg-[var(--hc-surface)]">
+                        <div>
+                            <label class="hc-label">Cold-Chain Storage</label>
+                            <select x-model="invDraft.storage_condition" class="hc-input hc-select text-xs">
+                                <template x-for="st in invStorageOptions" :key="'mst-'+st">
+                                    <option :value="st" x-text="st"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="hc-label">Acceptance Status</label>
+                            <select x-model="invDraft.acceptance_status" class="hc-input hc-select text-xs font-bold"
+                                    :style="invDraft.acceptance_status === 'Accepted & Stocked' ? 'color: var(--hc-success);' : (invDraft.acceptance_status === 'Rejected & Returned' ? 'color: var(--hc-danger);' : 'color: var(--hc-warning);')">
+                                <option value="Accepted & Stocked">Accepted &amp; Stocked</option>
+                                <option value="Quarantined - Pending QC">Quarantined - Pending QC</option>
+                                <option value="Rejected & Returned">Rejected &amp; Returned</option>
+                            </select>
+                        </div>
+
+                        <label class="inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--hc-text-muted)] cursor-pointer select-none pt-1">
+                            <input type="checkbox" x-model="invDraft.keepSupplierForNext" class="rounded border-[var(--hc-border)] text-[var(--color-primary)]">
+                            <span>Keep Supplier, Rep &amp; Invoice for next item</span>
+                        </label>
+                    </div>
+                </div>
+
+            </div>
+
+            {{-- Clean Sticky Modal Footer --}}
+            <div class="px-5 py-3.5 border-t border-[var(--hc-border)] bg-[var(--hc-surface-alt)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <button type="button" @click="closeSupplyComposer()" class="btn btn-secondary btn-sm">
+                    Cancel
+                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button"
+                            x-show="invEditingIndex === null"
+                            @click="saveSupplyToList(true)"
+                            class="btn btn-secondary btn-sm font-semibold">
+                        + Save &amp; Add Another
+                    </button>
+                    <button type="button"
+                            @click="saveSupplyToList(false)"
+                            class="btn btn-primary btn-sm font-bold shadow-xs">
+                        <i data-lucide="check" class="w-4 h-4"></i>
+                        <span x-text="invEditingIndex !== null ? 'Update Item in List' : 'Save & Add to List'"></span>
                     </button>
                 </div>
             </div>

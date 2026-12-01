@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\DepartmentForm;
 use App\Models\HospitalSetting;
 use App\Services\AuditLoggerService;
 use Illuminate\Http\RedirectResponse;
@@ -19,8 +20,9 @@ class HospitalSettingsController extends Controller
         }
 
         $hospital = HospitalSetting::current();
+        $departments = DepartmentForm::orderBy('sort_order')->get();
 
-        return view('settings.hospital.edit', compact('hospital'));
+        return view('settings.hospital.edit', compact('hospital', 'departments'));
     }
 
     public function update(Request $request): RedirectResponse
@@ -43,6 +45,7 @@ class HospitalSettingsController extends Controller
             'contact_phone' => ['nullable', 'string', 'max:50'],
             'address' => ['nullable', 'string'],
             'submission_deadline' => ['required', 'string', 'regex:/^\d{2}:\d{2}$/'],
+            'active_beds_capacity' => ['required', 'integer', 'min:1', 'max:10000'],
             'logo' => ['nullable', 'image', 'max:2048'],
         ]);
 
@@ -53,7 +56,11 @@ class HospitalSettingsController extends Controller
             $validated['logo_path'] = 'storage/'.$path;
         }
 
-        unset($validated['logo']);
+        $extraMetadata = $hospital->extra_metadata ?? [];
+        $extraMetadata['active_beds_capacity'] = (int) $validated['active_beds_capacity'];
+        $validated['extra_metadata'] = $extraMetadata;
+
+        unset($validated['logo'], $validated['active_beds_capacity']);
 
         $hospital->update($validated);
 

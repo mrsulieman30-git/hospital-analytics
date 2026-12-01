@@ -24,7 +24,74 @@
             margin: 0;
             padding: 0;
             font-size: 8.5pt;
-            line-height: 1.35;
+            line-height: 1.4;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+
+        /* Modern KPI Summary Strip & Pills */
+        .modern-kpi-strip {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin: 10px 0 12px 0;
+        }
+        .modern-kpi-card {
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-top: 2.5px solid var(--color-primary);
+            border-radius: 6px;
+            padding: 7px 10px;
+        }
+        .modern-kpi-label {
+            font-size: 6.8pt;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            color: #64748B;
+        }
+        .modern-kpi-value {
+            font-size: 13pt;
+            font-weight: 900;
+            color: #0F172A;
+            font-family: monospace;
+            margin-top: 2px;
+        }
+        .modern-kpi-sub {
+            font-size: 6.8pt;
+            color: #64748B;
+            margin-top: 2px;
+        }
+        .pdf-pill {
+            display: inline-block;
+            padding: 1.5px 6px;
+            border-radius: 999px;
+            font-size: 7pt;
+            font-weight: 700;
+            border: 1px solid #CBD5E1;
+            background: #F1F5F9;
+            color: #1E293B;
+            margin: 1px 3px 1px 0;
+        }
+        .pdf-pill-rose {
+            background: #FEF2F2;
+            border-color: #FECACA;
+            color: #B91C1C;
+        }
+        .pdf-pill-amber {
+            background: #FFFBEB;
+            border-color: #FDE68A;
+            color: #B45309;
+        }
+        .pdf-pill-emerald {
+            background: #ECFDF5;
+            border-color: #A7F3D0;
+            color: #047857;
+        }
+        .pdf-pill-indigo {
+            background: #EEF2FF;
+            border-color: #C7D2FE;
+            color: #3730A3;
         }
 
         .no-print {
@@ -57,7 +124,7 @@
 
         /* Hospital Header */
         .hospital-header {
-            border-bottom: 2px solid var(--color-primary);
+            border-bottom: 2.5px solid var(--color-primary);
             padding-bottom: 10px;
             margin-bottom: 12px;
             display: flex;
@@ -112,17 +179,19 @@
 
         /* Section Banner */
         .section-banner {
-            background: var(--color-primary);
+            background: linear-gradient(90deg, var(--color-primary) 0%, #1E293B 100%);
             color: #FFFFFF;
-            padding: 3.5px 8px;
+            padding: 5px 10px;
+            border-radius: 4px;
             font-size: 8pt;
             font-weight: bold;
             text-transform: uppercase;
             letter-spacing: 0.5px;
-            margin-top: 10px;
-            margin-bottom: 4px;
+            margin-top: 12px;
+            margin-bottom: 6px;
             display: flex;
             justify-content: space-between;
+            align-items: center;
             page-break-after: avoid;
         }
 
@@ -244,147 +313,222 @@
              ════════════════════════════════════════════════════════════════ --}}
 
         @if($report->department === 'reception')
-            <!-- Reception Section A: Patient Registration & Footfall Throughput -->
             @php
                 $secA = $report->form_data['section_a'] ?? [];
-                $newOpd = (int)($secA['new_opd_registrations'] ?? 0);
-                $followUp = (int)($secA['followup_opd_visits'] ?? 0);
-                $routedEr = (int)($secA['emergency_walkin_routed_er'] ?? 0);
-                $directWalkins = (int)($secA['direct_lab_pharmacy_walkins'] ?? 0);
-                $totalRecFootfall = (int)($secA['total_footfall'] ?? ($newOpd + $followUp + $routedEr + $directWalkins));
+                $newOpd = (int) ($secA['new_opd_registrations'] ?? 0);
+                $outsideBreakdown = is_array($secA['outside_breakdown'] ?? null) ? $secA['outside_breakdown'] : [];
+                $outsideTotal = isset($secA['outside_walkins'])
+                    ? (int) $secA['outside_walkins']
+                    : (int) ($secA['direct_lab_pharmacy_walkins'] ?? collect($outsideBreakdown)->sum('count'));
+                $totalRecFootfall = (int) ($secA['total_footfall'] ?? ($newOpd + $outsideTotal));
+
+                $secBDocs = $report->form_data['section_b_doctors'] ?? [];
+                $totBooked = 0;
+                $totCompleted = 0;
+                $totNoshow = 0;
+                foreach ($secBDocs as $d) {
+                    $bkd = (int) ($d['booked'] ?? 0);
+                    $ns = (int) ($d['noshow'] ?? 0);
+                    $done = isset($d['completed']) ? (int) $d['completed'] : max(0, $bkd - $ns);
+                    $totBooked += $bkd;
+                    $totNoshow += $ns;
+                    $totCompleted += $done;
+                }
+                $compRate = $totBooked > 0 ? round(($totCompleted / $totBooked) * 100, 1) : ($totCompleted > 0 ? 100 : 0);
+
+                $secC = $report->form_data['section_c'] ?? [];
+                $bottlenecks = array_values(array_filter(is_array($secC['bottlenecks'] ?? null) ? $secC['bottlenecks'] : [], fn ($v): bool => is_string($v) && trim($v) !== ''));
+                $refundsList = array_values(array_filter(is_array($secC['refunds'] ?? null) ? $secC['refunds'] : [], fn ($r): bool => is_array($r) && (int) ($r['count'] ?? 0) > 0));
+                $totRefunds = collect($refundsList)->sum(fn ($r): int => (int) ($r['count'] ?? 0));
+
+                $refundsGrouped = [];
+                foreach ($refundsList as $ref) {
+                    $deptName = trim((string) ($ref['department'] ?? 'Other'));
+                    $refundsGrouped[$deptName]['total'] = ($refundsGrouped[$deptName]['total'] ?? 0) + (int) ($ref['count'] ?? 0);
+                    $refundsGrouped[$deptName]['items'][] = $ref;
+                }
             @endphp
+
+            <!-- Executive Reception KPI Strip -->
+            <div class="modern-kpi-strip">
+                <div class="modern-kpi-card">
+                    <div class="modern-kpi-label">Registered Visitors</div>
+                    <div class="modern-kpi-value" style="color: #124E78;">{{ number_format($totalRecFootfall) }}</div>
+                    <div class="modern-kpi-sub">New OPD + Outside</div>
+                </div>
+                <div class="modern-kpi-card" style="border-top-color: #059669;">
+                    <div class="modern-kpi-label">New OPD / Outside</div>
+                    <div class="modern-kpi-value">{{ number_format($newOpd) }} / {{ number_format($outsideTotal) }}</div>
+                    <div class="modern-kpi-sub">OPD Clinic vs Outside</div>
+                </div>
+                <div class="modern-kpi-card" style="border-top-color: #6366F1;">
+                    <div class="modern-kpi-label">Consultations Done</div>
+                    <div class="modern-kpi-value">{{ number_format($totCompleted) }} <span style="font-size: 8.5pt; color: #059669;">({{ $compRate }}%)</span></div>
+                    <div class="modern-kpi-sub">{{ $totBooked }} booked &bull; {{ $totNoshow }} cancelled</div>
+                </div>
+                <div class="modern-kpi-card" style="border-top-color: #C81D25;">
+                    <div class="modern-kpi-label">Bottlenecks / Refunds</div>
+                    <div class="modern-kpi-value" style="color: {{ ($totRefunds + count($bottlenecks)) > 0 ? '#C81D25' : '#0F172A' }};">{{ count($bottlenecks) }} / {{ $totRefunds }}</div>
+                    <div class="modern-kpi-sub">Incidents vs Total Refunds</div>
+                </div>
+            </div>
+
+            <!-- Reception Section A: Patient Registration & Outside Walk-Ins -->
             <div class="section-banner">
                 <span>Section A — Patient Registration &amp; Reception Footfall Throughput</span>
-                <span>Wadarta Bukaanka Diiwaangashan</span>
+                <span>New OPD &amp; Outside Breakdown</span>
             </div>
             <table class="booktabs-table">
                 <thead>
                     <tr>
                         <th>Registration Stream</th>
                         <th style="text-align: center; width: 90px;">Patient Count</th>
-                        <th>Department Routing &amp; Operational Notes</th>
+                        <th>Category Breakdown &amp; Routing</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr>
-                        <td>1. New OPD Registrations (Diiwaangalinta Cusub ee OPD)</td>
+                        <td><strong>1. New OPD Registrations</strong></td>
                         <td style="text-align: center; font-weight: bold;">{{ number_format($newOpd) }}</td>
-                        <td>Assigned new Hospital MRN file &amp; opened consultation chart</td>
+                        <td>Outpatient physician consultation registrations</td>
                     </tr>
                     <tr>
-                        <td>2. Follow-Up OPD Visits (Bukaankii Hore ee Soo Laabtay)</td>
-                        <td style="text-align: center; font-weight: bold;">{{ number_format($followUp) }}</td>
-                        <td>Scheduled specialist outpatient clinical review appointments</td>
-                    </tr>
-                    <tr>
-                        <td>3. Emergency Walk-Ins Routed to E.R (Bukaanka Gurmadka ee loo Diray E.R)</td>
-                        <td style="text-align: center; font-weight: bold; color: #C81D25;">{{ number_format($routedEr) }}</td>
-                        <td>Direct triage transfer to Emergency Resuscitation Bay</td>
-                    </tr>
-                    <tr>
-                        <td>4. Direct Lab / Pharmacy Walk-In Tickets (Tikidhada Tooska ah)</td>
-                        <td style="text-align: center; font-weight: bold;">{{ number_format($directWalkins) }}</td>
-                        <td>Direct service cashier tickets without physician clinical consultation</td>
+                        <td><strong>2. Outside Walk-Ins</strong> <span style="font-size: 7pt; color: #64748B;">(No Physician Consultation)</span></td>
+                        <td style="text-align: center; font-weight: bold; color: #124E78;">{{ number_format($outsideTotal) }}</td>
+                        <td>
+                            @if(! empty($outsideBreakdown))
+                                @foreach($outsideBreakdown as $ob)
+                                    <span class="pdf-pill {{ ((int) ($ob['count'] ?? 0)) > 0 ? 'pdf-pill-indigo' : '' }}">
+                                        {{ $ob['category'] ?? 'Category' }}: {{ (int) ($ob['count'] ?? 0) }}
+                                    </span>
+                                @endforeach
+                            @else
+                                <span style="color: #64748B;">Lab, X-ray, Circumcision, Ultrasound</span>
+                            @endif
+                        </td>
                     </tr>
                     <tr class="total-row">
-                        <td>TOTAL REGISTERED PATIENTS (RECEPTION FOOTFALL)</td>
+                        <td>TOTAL RECEPTION REGISTERED PATIENTS</td>
                         <td style="text-align: center; font-size: 9.5pt; color: #124E78;">{{ number_format($totalRecFootfall) }}</td>
-                        <td style="font-size: 7.5pt; color: #64748B;">Reconciled front desk intake (combined with Pharmacy POS on hospital-wide dashboard)</td>
+                        <td style="font-size: 7.5pt; color: #64748B;">New OPD Registrations + Outside Walk-In Categories (Excludes Pharmacy)</td>
                     </tr>
                 </tbody>
             </table>
 
-            <!-- Reception Section B: Outpatient Doctor Consultations Queue -->
-            @php
-                $secBDocs = $report->form_data['section_b_doctors'] ?? [];
-                $totBooked = 0;
-                $totCompleted = 0;
-                $totNoshow = 0;
-                foreach($secBDocs as $d) {
-                    $totBooked += (int)($d['booked'] ?? 0);
-                    $totCompleted += (int)($d['completed'] ?? 0);
-                    $totNoshow += (int)($d['noshow'] ?? 0);
-                }
-                $compRate = $totBooked > 0 ? round(($totCompleted / $totBooked) * 100, 1) : ($totCompleted > 0 ? 100 : 0);
-            @endphp
+            <!-- Reception Section B: Physician Outpatient Clinic Queue & Cancellation Reasons -->
             <div class="section-banner">
                 <span>Section B — Physician Outpatient Clinic Queue &amp; Consultations</span>
-                <span>La-talinta Dhakhaatiirta (Completed: {{ $totCompleted }})</span>
+                <span>Auto-Completed: {{ $totCompleted }} / {{ $totBooked }} ({{ $compRate }}%)</span>
             </div>
             <table class="booktabs-table">
                 <thead>
                     <tr>
-                        <th>Attending Physician / Specialty Clinic</th>
-                        <th style="text-align: center; width: 80px;">Booked (Bkd)</th>
-                        <th style="text-align: center; width: 80px;">Completed (Done)</th>
-                        <th style="text-align: center; width: 80px;">No-Show</th>
-                        <th style="text-align: right; width: 90px;">Completion Rate (%)</th>
+                        <th>Attending Physician</th>
+                        <th style="text-align: center; width: 65px;">Booked</th>
+                        <th style="text-align: center; width: 75px;">Cancelled</th>
+                        <th style="text-align: center; width: 75px;">Completed</th>
+                        <th style="text-align: center; width: 55px;">Rate</th>
+                        <th>Cancellation Reasons Breakdown</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($secBDocs as $doc)
                         @php
-                            $bkd = (int)($doc['booked'] ?? 0);
-                            $done = (int)($doc['completed'] ?? 0);
-                            $ns = (int)($doc['noshow'] ?? 0);
+                            $bkd = (int) ($doc['booked'] ?? 0);
+                            $ns = (int) ($doc['noshow'] ?? 0);
+                            $done = isset($doc['completed']) ? (int) $doc['completed'] : max(0, $bkd - $ns);
                             $rate = $bkd > 0 ? round(($done / $bkd) * 100, 1) : ($done > 0 ? 100 : 0);
+                            $reasons = is_array($doc['cancellation_reasons'] ?? null) ? $doc['cancellation_reasons'] : [];
                         @endphp
                         <tr>
                             <td><strong>{{ $doc['doctor'] ?? 'Physician' }}</strong></td>
                             <td style="text-align: center;">{{ $bkd }}</td>
-                            <td style="text-align: center; font-weight: bold; color: #124E78;">{{ $done }}</td>
-                            <td style="text-align: center; color: {{ $ns > 0 ? '#C81D25' : '#64748B' }};">{{ $ns }}</td>
-                            <td style="text-align: right; font-family: monospace;">{{ $rate }}%</td>
+                            <td style="text-align: center; color: {{ $ns > 0 ? '#C81D25' : '#64748B' }}; font-weight: {{ $ns > 0 ? 'bold' : 'normal' }};">{{ $ns }}</td>
+                            <td style="text-align: center; font-weight: bold; color: #047857;">{{ $done }}</td>
+                            <td style="text-align: center; font-family: monospace;">{{ $rate }}%</td>
+                            <td>
+                                @if(! empty($reasons))
+                                    @foreach($reasons as $cr)
+                                        <span class="pdf-pill pdf-pill-rose">{{ (int) ($cr['count'] ?? 0) }}&times; {{ $cr['reason'] ?? '' }}</span>
+                                    @endforeach
+                                @else
+                                    <span style="color: #94A3B8; font-size: 7pt;">—</span>
+                                @endif
+                            </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" style="text-align: center; color: #64748B;">No physician consultation records logged.</td>
+                            <td colspan="6" style="text-align: center; color: #64748B;">No physician consultation records logged.</td>
                         </tr>
                     @endforelse
                     <tr class="total-row">
-                        <td>TOTAL CLINIC CONSULTATIONS</td>
+                        <td>TOTAL OUTPATIENT CONSULTATIONS</td>
                         <td style="text-align: center;">{{ $totBooked }}</td>
-                        <td style="text-align: center; color: #124E78;">{{ $totCompleted }}</td>
                         <td style="text-align: center; color: {{ $totNoshow > 0 ? '#C81D25' : '#64748B' }};">{{ $totNoshow }}</td>
-                        <td style="text-align: right; font-family: monospace;">{{ $compRate }}%</td>
+                        <td style="text-align: center; color: #047857;">{{ $totCompleted }}</td>
+                        <td style="text-align: center; font-family: monospace;">{{ $compRate }}%</td>
+                        <td style="font-size: 7pt; color: #64748B;">Completed automatically computed as Booked &minus; No-Show/Cancelled</td>
                     </tr>
                 </tbody>
             </table>
 
-            <!-- Reception Section C: Front Desk Delays & Incidents -->
+            <!-- Reception Section C: Operational Bottlenecks & Departmental Refunds -->
             <div class="section-banner">
-                <span>Section C — Front Desk Operational Delays, Incidents &amp; Support Requests</span>
-                <span>Caqabadaha &amp; Ciladaha</span>
+                <span>Section C — Operational Bottlenecks, Incidents &amp; Departmental Refunds</span>
+                <span>{{ count($bottlenecks) }} Bottlenecks &bull; {{ $totRefunds }} Refunds</span>
             </div>
             <table class="booktabs-table">
                 <thead>
                     <tr>
-                        <th>Operational Indicator / Incident Description</th>
-                        <th style="text-align: center; width: 90px;">Incidents / Count</th>
-                        <th>Root Cause &amp; Remedial Action</th>
+                        <th style="width: 34%;">Section C Component</th>
+                        <th>Recorded Bottlenecks &amp; Service Refunds Breakdown</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr>
-                        <td>Patients Left Due to Long Waiting (Bukaan Ka Tagay Safka Dheer)</td>
-                        <td style="text-align: center; font-weight: bold; color: {{ ($report->form_data['section_c']['patients_left_due_delay'] ?? 0) > 0 ? '#C81D25' : '#0F172A' }};">
-                            {{ $report->form_data['section_c']['patients_left_due_delay'] ?? 0 }}
+                        <td>
+                            <strong>Operational Bottlenecks &amp; Incidents</strong>
+                            <div style="font-size: 7pt; color: #64748B;">Tracked for weekly recurrence &amp; trend comparison</div>
                         </td>
-                        <td>Unserved OPD departures; triage queue time monitoring required</td>
+                        <td>
+                            @if(! empty($bottlenecks))
+                                @foreach($bottlenecks as $issue)
+                                    <span class="pdf-pill pdf-pill-amber">{{ $issue }}</span>
+                                @endforeach
+                            @elseif(! empty($secC['patients_left_due_delay']) || ! empty($secC['system_printer_issues']))
+                                @if(! empty($secC['patients_left_due_delay']))
+                                    <span class="pdf-pill pdf-pill-amber">Patients Left Due to Wait: {{ $secC['patients_left_due_delay'] }}</span>
+                                @endif
+                                @if(! empty($secC['system_printer_issues']))
+                                    <span class="pdf-pill pdf-pill-amber">System/Printer Issues: {{ $secC['system_printer_issues'] }}</span>
+                                @endif
+                            @else
+                                <span class="pdf-pill pdf-pill-emerald">Zero Operational Bottlenecks Reported</span>
+                            @endif
+                        </td>
                     </tr>
                     <tr>
-                        <td>System &amp; Hardware Downtime (Ciladaha Qalabka / Daabacaha)</td>
-                        <td style="text-align: center; font-weight: bold; color: {{ ($report->form_data['section_c']['system_printer_issues'] ?? 0) > 0 ? '#C81D25' : '#0F172A' }};">
-                            {{ $report->form_data['section_c']['system_printer_issues'] ?? 0 }}
+                        <td>
+                            <strong>Departmental Refunds ({{ $totRefunds }} Total)</strong>
+                            <div style="font-size: 7pt; color: #64748B;">Categorized by service department &amp; reason</div>
                         </td>
-                        <td>EMR workstation/printer issues reported to IT biomedical support</td>
+                        <td>
+                            @if(! empty($refundsGrouped))
+                                <div style="display: grid; gap: 4px;">
+                                    @foreach($refundsGrouped as $deptName => $group)
+                                        <div style="padding: 3px 6px; border: 1px solid #E2E8F0; border-radius: 4px; background: #F8FAFC;">
+                                            <strong style="color: #124E78;">{{ $deptName }} ({{ $group['total'] }}):</strong>
+                                            @foreach($group['items'] as $item)
+                                                <span class="pdf-pill pdf-pill-rose">{{ (int) ($item['count'] ?? 0) }}&times; {{ $item['reason'] ?? '' }}</span>
+                                            @endforeach
+                                        </div>
+                                    @endforeach
+                                </div>
+                            @else
+                                <span class="pdf-pill pdf-pill-emerald">Zero Refunds Issued</span>
+                            @endif
+                        </td>
                     </tr>
-                    @if(!empty($report->form_data['section_c']['operational_notes']))
-                        <tr>
-                            <td>Supervisor Operational Notes</td>
-                            <td colspan="2">{{ $report->form_data['section_c']['operational_notes'] }}</td>
-                        </tr>
-                    @endif
                 </tbody>
             </table>
 
@@ -393,11 +537,8 @@
             @php
                 $secA = $report->form_data['section_a'] ?? [];
                 $insideRx = (int)($secA['inside_rx_count'] ?? 0);
-                $insideItems = (int)($secA['inside_items_dispensed'] ?? 0);
                 $outsideRx = (int)($secA['outside_rx_count'] ?? 0);
-                $outsideItems = (int)($secA['outside_items_dispensed'] ?? 0);
                 $totalServedRx = (int)($secA['total_served_rx'] ?? ($insideRx + $outsideRx));
-                $totalItems = (int)($secA['total_items_dispensed'] ?? ($insideItems + $outsideItems));
                 $dispValue = (float)($secA['total_dispensed_value'] ?? 0);
                 $unserved = (int)($secA['total_unserved_patients'] ?? 0);
                 $fillRate = ($totalServedRx + $unserved) > 0 ? round(($totalServedRx / ($totalServedRx + $unserved)) * 100, 1) : 0;
@@ -410,34 +551,30 @@
                 <thead>
                     <tr>
                         <th>Category / Dispensing Stream</th>
-                        <th style="text-align: center; width: 90px;">Rx / Patients</th>
-                        <th style="text-align: center; width: 90px;">Items Dispensed</th>
-                        <th style="text-align: right; width: 110px;">Dispensed Value ($)</th>
+                        <th style="text-align: center; width: 110px;">Rx / Patients</th>
+                        <th style="text-align: right; width: 130px;">Dispensed Value ($)</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr>
-                        <td>Inside Hospital Prescriptions (OPD / ER / IPD Internal Flow)</td>
+                        <td>1. Total Prescriptions (OPD / ER / IPD Internal Flow)</td>
                         <td style="text-align: center; font-weight: bold;">{{ number_format($insideRx) }}</td>
-                        <td style="text-align: center;">{{ number_format($insideItems) }}</td>
                         <td style="text-align: right; color: #64748B;">Internal Charge</td>
                     </tr>
                     <tr>
-                        <td>Outside Prescriptions (Walk-in POS Purchases &amp; External Clinics)</td>
+                        <td>2. Outside Prescriptions (Walk-in POS Purchases &amp; External Clinics)</td>
                         <td style="text-align: center; font-weight: bold;">{{ number_format($outsideRx) }}</td>
-                        <td style="text-align: center;">{{ number_format($outsideItems) }}</td>
                         <td style="text-align: right; color: #64748B;">Direct POS Retail</td>
                     </tr>
                     <tr class="total-row">
                         <td>TOTAL SERVED PATIENTS (PHARMACY FOOTFALL)</td>
                         <td style="text-align: center; font-size: 9.5pt; color: #124E78;">{{ number_format($totalServedRx) }}</td>
-                        <td style="text-align: center; font-size: 9.5pt;">{{ number_format($totalItems) }}</td>
                         <td style="text-align: right; font-size: 9.5pt; font-family: monospace; color: #10B981;">${{ number_format($dispValue, 2) }}</td>
                     </tr>
                     <tr>
                         <td style="color: #C81D25;">Total Unserved Patients (Bukaan Aan Loo Adeegin)</td>
                         <td style="text-align: center; font-weight: bold; color: #C81D25;">{{ number_format($unserved) }}</td>
-                        <td colspan="2" style="font-size: 7.5pt; color: #64748B;">
+                        <td style="font-size: 7.5pt; color: #64748B;">
                             Prescription Fill Rate: <strong>{{ $fillRate }}%</strong> &bull; Total Demand: {{ number_format($totalServedRx + $unserved) }} Patients
                         </td>
                     </tr>
@@ -521,8 +658,13 @@
                         <td>OPD patient routing reminder; revenue leakage risk</td>
                     </tr>
                     <tr>
-                        <td>5. Other / Unknown Causes</td>
-                        <td style="text-align: center;">{{ (int)($rc['unknown'] ?? 0) + (int)($rc['other'] ?? 0) }}</td>
+                        <td>5. Sugitaan Dheer (Long Waiting)</td>
+                        <td style="text-align: center;">{{ (int)($rc['long_waiting'] ?? ($rc['unknown'] ?? 0)) }}</td>
+                        <td>Queue congestion / dispensing turnaround delay</td>
+                    </tr>
+                    <tr>
+                        <td>6. Sabab Kale (Other Operational Causes)</td>
+                        <td style="text-align: center;">{{ (int)($rc['other'] ?? 0) }}</td>
                         <td>{{ $rc['other_details'] ?? 'Routine operational variances' }}</td>
                     </tr>
                 </tbody>
@@ -745,12 +887,17 @@
                 $deathE = (int)($secA['deaths_today_e'] ?? 0);
                 $currF = (int)($secA['current_admissions_f'] ?? ($prevA + $newB - $totC - $refD - $deathE));
                 $formulaPass = (($prevA + $newB - $totC - $refD - $deathE) === $currF);
-                $activeBeds = 60;
+                $activeBeds = max(1, (int) ($report->form_data['header']['total_active_beds'] ?? ($hospital->extra_metadata['active_beds_capacity'] ?? 60)));
                 $bor = $activeBeds > 0 ? round(($currF / $activeBeds) * 100, 1) : 0;
+                $auditChecks = $secA['audit_checks'] ?? [];
+                $chkPrevHandover = filter_var($auditChecks['previous_handover_verified'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $chkAdmissionsSlips = filter_var($auditChecks['admissions_slips_crosschecked'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $chkDischargeSigned = filter_var($auditChecks['discharge_summaries_signed'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $chkMortalityLogged = filter_var($auditChecks['mortality_certificates_logged'] ?? false, FILTER_VALIDATE_BOOLEAN);
             @endphp
             <div class="section-banner">
                 <span>Section A — Self-Balancing Daily Bed Census Reconciliation</span>
-                <span>Formula: [A] + [B] - [C] - [D] - [E] = [F] (BOR: {{ $bor }}%)</span>
+                <span>6:00 AM Shift Handover &bull; [A] + [B] - [C] - [E] = [F] (BOR: {{ $bor }}%)</span>
             </div>
             <table class="booktabs-table">
                 <thead>
@@ -764,37 +911,63 @@
                 <tbody>
                     <tr>
                         <td style="font-weight: bold; font-family: monospace;">[A]</td>
-                        <td>Previous Admissions (Ending Bed Census Yesterday)</td>
+                        <td>Previous Admissions (6:00 AM Handover Starting Census)</td>
                         <td style="text-align: center; font-weight: bold;">{{ $prevA }}</td>
-                        <td>Verified from yesterday's official signed register</td>
+                        <td>
+                            @if($chkPrevHandover)
+                                <strong style="color: #047857;">&check; Confirmed:</strong> Verified from yesterday's 6:00 AM handover register
+                            @else
+                                <span style="color: #C81D25; font-weight: bold;">&cross; Not Confirmed by Staff</span>
+                            @endif
+                        </td>
                     </tr>
                     <tr>
                         <td style="font-weight: bold; font-family: monospace; color: #10B981;">[+B]</td>
                         <td>Newly Admitted Today (ER: {{ $newFromEr }} + OPD: {{ $newFromOpd }})</td>
                         <td style="text-align: center; font-weight: bold; color: #10B981;">{{ $newB }}</td>
-                        <td>Cross-checked against Emergency &amp; OPD admission slips</td>
+                        <td>
+                            @if($chkAdmissionsSlips)
+                                <strong style="color: #047857;">&check; Confirmed:</strong> Cross-checked against Emergency &amp; OPD admission slips
+                            @else
+                                <span style="color: #C81D25; font-weight: bold;">&cross; Not Confirmed by Staff</span>
+                            @endif
+                        </td>
                     </tr>
                     <tr>
                         <td style="font-weight: bold; font-family: monospace; color: #124E78;">[-C]</td>
-                        <td>Total Discharged (Recovered: {{ $recC1 }} + DAMA: {{ $damaC2 }})</td>
+                        <td>Total Discharged (Recovered: {{ $recC1 }} + DAMA [Discharged Against Medical Advice]: {{ $damaC2 }})</td>
                         <td style="text-align: center; font-weight: bold; color: #124E78;">{{ $totC }}</td>
-                        <td>Physician discharge summaries signed &amp; verified</td>
+                        <td>
+                            @if($chkDischargeSigned)
+                                <strong style="color: #047857;">&check; Confirmed:</strong> Physician discharge summaries signed &amp; verified
+                            @else
+                                <span style="color: #C81D25; font-weight: bold;">&cross; Not Confirmed by Staff</span>
+                            @endif
+                        </td>
                     </tr>
-                    <tr>
-                        <td style="font-weight: bold; font-family: monospace; color: #C81D25;">[-D]</td>
-                        <td>Referred Out to Tertiary Specialist Centers</td>
-                        <td style="text-align: center;">{{ $refD }}</td>
-                        <td>Inter-hospital transfer documentation filed</td>
-                    </tr>
+                    @if($refD > 0)
+                        <tr>
+                            <td style="font-weight: bold; font-family: monospace; color: #C81D25;">[-D]</td>
+                            <td>Referred Out (Legacy Record)</td>
+                            <td style="text-align: center;">{{ $refD }}</td>
+                            <td>Historical transfer documentation filed</td>
+                        </tr>
+                    @endif
                     <tr>
                         <td style="font-weight: bold; font-family: monospace; color: #C81D25;">[-E]</td>
                         <td>Inpatient Mortality (Ward Deaths)</td>
                         <td style="text-align: center; font-weight: bold; color: {{ $deathE > 0 ? '#C81D25' : '#0F172A' }};">{{ $deathE }}</td>
-                        <td>Clinical death certificates completed &amp; logged</td>
+                        <td>
+                            @if($chkMortalityLogged)
+                                <strong style="color: #047857;">&check; Confirmed:</strong> Clinical death certificates completed &amp; logged
+                            @else
+                                <span style="color: #C81D25; font-weight: bold;">&cross; Not Confirmed by Staff</span>
+                            @endif
+                        </td>
                     </tr>
                     <tr class="total-row">
                         <td style="font-weight: bold; font-family: monospace; font-size: 9pt;">[=F]</td>
-                        <td>CURRENT ADMISSIONS (TODAY'S ENDING BED CENSUS)</td>
+                        <td>CURRENT ADMISSIONS (6:00 AM SHIFT HANDOVER CENSUS)</td>
                         <td style="text-align: center; font-size: 9.5pt; color: #124E78;">{{ $currF }}</td>
                         <td>
                             @if($formulaPass)
@@ -808,52 +981,77 @@
                 </tbody>
             </table>
 
-            <!-- Inpatient Section B: Ward Intake & Delivery Operations -->
+            <!-- Inpatient Section B & C: Maternity, Labor, Newborn & OT Register -->
             @php
                 $secBFlow = $report->form_data['section_b_flow'] ?? [];
-                $secC = $report->form_data['section_c_deliveries'] ?? [];
-                $normalDeliv = (int)($secC['normal_deliveries'] ?? 0);
-                $cSections = (int)($secC['c_section_deliveries'] ?? 0);
+                $secMat = $report->form_data['section_c_maternity'] ?? ($report->form_data['section_c_deliveries'] ?? []);
+                $normalDeliv = (int) ($secMat['nvd_normal_delivery'] ?? ($secMat['normal_deliveries'] ?? 0));
+                $cSections = (int) ($secMat['c_section_delivery'] ?? ($secMat['c_section_deliveries'] ?? 0));
+                $genSurg = (int) ($secMat['general_surgery'] ?? 0);
+                $ophthSurg = (int) ($secMat['ophthalmology_surgery'] ?? 0);
+                $orthoSurg = (int) ($secMat['orthopedic_surgery'] ?? 0);
+                $gynOp = (int) ($secMat['gynecology_operation'] ?? 0);
+                $nbMale = (int) ($secMat['newborn_male'] ?? ($secMat['live_births_male'] ?? 0));
+                $nbFemale = (int) ($secMat['newborn_female'] ?? ($secMat['live_births_female'] ?? 0));
+                $nicuAdm = (int) ($secMat['nicu_admissions'] ?? ($secMat['neonatal_icu_admissions'] ?? 0));
                 $totDeliv = $normalDeliv + $cSections;
+                $totOt = $cSections + $genSurg + $ophthSurg + $orthoSurg + $gynOp;
+                $totBirthsNicu = $nbMale + $nbFemale + $nicuAdm;
+                $totMatAndOt = $normalDeliv + $totOt + $totBirthsNicu;
                 $csRate = $totDeliv > 0 ? round(($cSections / $totDeliv) * 100, 1) : 0;
             @endphp
             <div class="section-banner">
-                <span>Section B &amp; C — Maternity, Surgical Deliveries &amp; Ward Distribution</span>
-                <span>Dhalmada &amp; Qalliinka</span>
+                <span>Section B &amp; C — Maternity, Surgical Deliveries &amp; Ward Distribution (&amp; OT Register)</span>
+                <span>Sum Total: {{ $totMatAndOt }} (Deliveries: {{ $totDeliv }} &bull; OT: {{ $totOt }} &bull; Births &amp; NICU: {{ $totBirthsNicu }})</span>
             </div>
             <table class="booktabs-table">
                 <thead>
                     <tr>
-                        <th>Clinical Department / Operational Parameter</th>
-                        <th style="text-align: center; width: 100px;">Recorded Value</th>
-                        <th>Quality Target &amp; WHO Guideline Threshold</th>
+                        <th>Maternity / Newborn / Operating Theatre (OT) Parameter</th>
+                        <th style="text-align: center; width: 100px;">Recorded Count</th>
+                        <th>Clinical &amp; Cross-Department Notes</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr>
-                        <td>Normal Spontaneous Vaginal Deliveries (SVD)</td>
+                        <td>Normal Delivery (NVD)</td>
                         <td style="text-align: center; font-weight: bold;">{{ $normalDeliv }}</td>
-                        <td>Uncomplicated labor ward deliveries</td>
+                        <td>Labor ward normal deliveries</td>
                     </tr>
                     <tr>
-                        <td>Cesarean Section Deliveries (C-Section)</td>
+                        <td>Cesarean Section Delivery (C-Section)</td>
                         <td style="text-align: center; font-weight: bold; color: #124E78;">{{ $cSections }}</td>
-                        <td>Surgical obstetric interventions</td>
+                        <td>Obstetric OT surgical deliveries (C-Section Rate: {{ $csRate }}%)</td>
+                    </tr>
+                    <tr>
+                        <td>General Surgery (OT)</td>
+                        <td style="text-align: center; font-weight: bold;">{{ $genSurg }}</td>
+                        <td>Operating theatre general surgical procedures</td>
+                    </tr>
+                    <tr>
+                        <td>Ophthalmology Surgery (OT)</td>
+                        <td style="text-align: center; font-weight: bold;">{{ $ophthSurg }}</td>
+                        <td>Operating theatre ophthalmic surgical procedures</td>
+                    </tr>
+                    <tr>
+                        <td>Orthopedic Surgery (OT)</td>
+                        <td style="text-align: center; font-weight: bold;">{{ $orthoSurg }}</td>
+                        <td>Operating theatre orthopedic surgical procedures</td>
+                    </tr>
+                    <tr>
+                        <td>Gynecology Operation (OT)</td>
+                        <td style="text-align: center; font-weight: bold;">{{ $gynOp }}</td>
+                        <td>Operating theatre gynecological procedures</td>
+                    </tr>
+                    <tr>
+                        <td>Newborn Live Births (Male / Female) &amp; NICU</td>
+                        <td style="text-align: center; font-weight: bold;">{{ $nbMale + $nbFemale }} ({{ $nbMale }}M / {{ $nbFemale }}F)</td>
+                        <td>NICU Admissions: <strong>{{ $nicuAdm }}</strong></td>
                     </tr>
                     <tr class="total-row">
-                        <td>TOTAL MATERNITY DELIVERIES &amp; C-SECTION RATE</td>
-                        <td style="text-align: center; color: #124E78;">{{ $totDeliv }} Deliveries</td>
-                        <td>C-Section Rate: <strong>{{ $csRate }}%</strong> (Clinical threshold: 15% - 25%)</td>
-                    </tr>
-                    <tr>
-                        <td>Direct Ward Admissions (Direct OPD Walk-Ins)</td>
-                        <td style="text-align: center;">{{ $secBFlow['direct_admissions'] ?? 0 }}</td>
-                        <td>Scheduled elective surgical &amp; medical admissions</td>
-                    </tr>
-                    <tr>
-                        <td>Emergency Department Ward Transfers</td>
-                        <td style="text-align: center;">{{ $secBFlow['er_admissions'] ?? 0 }}</td>
-                        <td>Acute emergency bed placements</td>
+                        <td>TOTAL MATERNITY DELIVERIES &amp; OT SURGERIES</td>
+                        <td style="text-align: center; color: #124E78;">{{ $totMatAndOt }}</td>
+                        <td>Always reported (0 when no procedures occurred) &bull; E.R Transfers: {{ $newFromEr }} &bull; OPD Admissions: {{ $newFromOpd }}</td>
                     </tr>
                 </tbody>
             </table>

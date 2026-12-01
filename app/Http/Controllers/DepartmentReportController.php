@@ -2,14 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AuditLog;
 use App\Models\DailyReport;
 use App\Models\DepartmentForm;
 use App\Models\HospitalSetting;
 use App\Models\User;
+use App\Services\AnalyticsKpiService;
 use App\Services\AuditLoggerService;
 use App\Services\CrossDepartmentAuditService;
+use App\Services\CutoffComplianceService;
+use App\Services\LabInventoryCatalogService;
 use App\Services\LmsLabReportParserService;
 use App\Services\PdfGeneratorService;
+use App\Services\ReceptionCatalogService;
+use App\Services\ReportEditHistoryService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -18,12 +24,14 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class DepartmentReportController extends Controller
 {
     public function __construct(
-        protected CrossDepartmentAuditService $auditService
+        protected CrossDepartmentAuditService $auditService,
+        protected ReportEditHistoryService $editHistoryService
     ) {}
 
     /**
@@ -35,8 +43,9 @@ class DepartmentReportController extends Controller
         $departmentSlug = $request->query('department');
         $status = $request->query('status');
         $date = $request->query('date');
+        $editedOnly = $request->boolean('edited');
 
-        $query = DailyReport::with(['creator', 'submitter', 'auditor'])->latest('report_date');
+        $query = DailyReport::with(['creator', 'submitter', 'auditor'])->latest('report_date')->latest('id');
 
         // Department access control: if user is department supervisor or data entry restricted to a dept
         if ($user->role === 'department_supervisor' || $user->role === 'data_entry') {
@@ -55,13 +64,47 @@ class DepartmentReportController extends Controller
         }
 
         if ($date) {
-            $query->where('report_date', $date);
+            $query->whereDate('report_date', $date);
+        }
+
+        if ($editedOnly) {
+            $auditEditedIds = AuditLog::visibleTo($user)
+                ->where('entity_type', 'DailyReport')
+                ->whereNotNull('diff')
+                ->pluck('entity_id')
+                ->filter()
+                ->unique()
+                ->all();
+
+            $formEditedIds = (clone $query)
+                ->get(['id', 'form_data'])
+                ->filter(fn (DailyReport $r): bool => ! empty($r->form_data['_field_edit_history'] ?? []))
+                ->pluck('id')
+                ->all();
+
+            $editedIds = array_values(array_unique(array_merge($auditEditedIds, $formEditedIds)));
+            $query->whereIn('id', $editedIds !== [] ? $editedIds : [0]);
         }
 
         $reports = $query->paginate(15)->withQueryString();
+        $editedCounts = [];
+        foreach ($reports->getCollection() as $r) {
+            $history = $this->editHistoryService->buildFieldEditHistory($r, $user);
+            $editedCounts[$r->id] = (int) ($history['total_edited_fields'] ?? 0);
+        }
+
         $hospital = HospitalSetting::current();
 
-        return view('reports.index', compact('reports', 'departments', 'departmentSlug', 'status', 'date', 'hospital'));
+        return view('reports.index', compact(
+            'reports',
+            'departments',
+            'departmentSlug',
+            'status',
+            'date',
+            'editedOnly',
+            'editedCounts',
+            'hospital'
+        ));
     }
 
     /**
@@ -99,14 +142,21 @@ class DepartmentReportController extends Controller
             $shift = 'Afternoon';
         }
 
-        // Check if report already exists for this date and shift
+        // Check if report already exists for this date and shift (or any shift when navigating a past date without explicit shift param)
         $existing = DailyReport::where('department', $slug)
             ->whereDate('report_date', $date)
             ->where('shift', $shift)
             ->first();
 
+        if (! $existing && ! $request->filled('shift') && $date < Carbon::today()->toDateString()) {
+            $existing = DailyReport::where('department', $slug)
+                ->whereDate('report_date', $date)
+                ->latest('id')
+                ->first();
+        }
+
         if ($existing) {
-            return redirect()->route('reports.edit', $existing)->with('info', "Report for {$slug} ({$date} - {$shift}) already exists. Opening editor.");
+            return redirect()->route('reports.edit', $existing)->with('info', "Report for {$slug} ({$date} - {$existing->shift}) loaded in read-only history view.");
         }
 
         $hospital = HospitalSetting::current();
@@ -114,6 +164,16 @@ class DepartmentReportController extends Controller
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
+
+        $crossDeptAudit = in_array($slug, ['reception', 'laboratory', 'inpatient'], true)
+            ? $this->auditService->runAuditForDate($date)
+            : null;
+        $crossDeptAlerts = $crossDeptAudit
+            ? array_values(array_filter(
+                $crossDeptAudit['conflicts'] ?? [],
+                fn (array $c): bool => in_array($slug, $c['affected_departments'] ?? [], true)
+            ))
+            : [];
 
         return view("reports.forms.{$slug}", [
             'mode' => 'create',
@@ -124,6 +184,11 @@ class DepartmentReportController extends Controller
             'shift' => $shift,
             'autoShift' => $autoShift,
             'hospital' => $hospital,
+            'labInventoryContext' => $slug === 'laboratory' ? $this->buildLabInventoryContext($departmentForm) : [],
+            'receptionContext' => $slug === 'reception' ? $this->buildReceptionContext($departmentForm) : [],
+            'crossDeptAlerts' => $crossDeptAlerts,
+            'crossDeptSync' => $crossDeptAudit['reconciliation']['summary'] ?? [],
+            'editHistory' => ['total_edited_fields' => 0, 'total_edit_events' => 0, 'fields' => []],
         ]);
     }
 
@@ -151,6 +216,10 @@ class DepartmentReportController extends Controller
             $validated['shift'] = 'Afternoon';
         }
 
+        if ($validated['department'] === 'inpatient') {
+            $this->validateInpatientCensusNonNegative($validated['form_data'], $validated['status'] === 'submitted');
+        }
+
         $now = now();
         $isSubmitting = ($validated['status'] === 'submitted');
 
@@ -169,15 +238,28 @@ class DepartmentReportController extends Controller
             : ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name);
 
         if ($report) {
+            $oldData = is_array($report->form_data) ? $report->form_data : [];
+            $editorLabel = $isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : $user->name;
+            $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $validated['form_data'], $editorLabel);
+
             $report->update([
                 'form_code' => $validated['form_code'],
                 'lead_staff_name' => $report->lead_staff_name ?: $defaultLeadName,
                 'status' => $validated['status'],
                 'submitted_by' => $isSubmitting ? ($isStealth ? ($report->submitted_by ?: $authorId) : $user->id) : $report->submitted_by,
                 'submitted_at' => $isSubmitting ? $now : $report->submitted_at,
-                'form_data' => $validated['form_data'],
-                'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $validated['form_data']),
+                'form_data' => $updatedFormData,
+                'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $updatedFormData),
             ]);
+
+            AuditLoggerService::log(
+                'UPDATE',
+                "{$user->name} ".($isSubmitting ? 'updated and submitted' : 'updated draft of')." {$validated['form_code']} ({$validated['report_date']})",
+                'DailyReport',
+                $report->id,
+                $validated['department'],
+                ['before' => $oldData, 'after' => $validated['form_data']]
+            );
         } else {
             $report = DailyReport::create([
                 'department' => $validated['department'],
@@ -192,19 +274,33 @@ class DepartmentReportController extends Controller
                 'form_data' => $validated['form_data'],
                 'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $validated['form_data']),
             ]);
+
+            AuditLoggerService::log(
+                $isSubmitting ? 'SUBMIT' : 'CREATE',
+                "{$user->name} ".($isSubmitting ? 'submitted' : 'saved draft of')." {$validated['form_code']} ({$validated['report_date']})",
+                'DailyReport',
+                $report->id,
+                $validated['department'],
+                ['form_data' => $validated['form_data']]
+            );
         }
 
-        AuditLoggerService::log(
-            $isSubmitting ? 'SUBMIT' : 'CREATE',
-            "{$user->name} ".($isSubmitting ? 'submitted' : 'saved draft of')." {$validated['form_code']} ({$validated['report_date']})",
-            'DailyReport',
-            $report->id,
-            $validated['department'],
-            ['form_data' => $validated['form_data']]
-        );
+        if ($validated['department'] === 'pharmacy') {
+            $this->syncPharmacyInventoryOptions($validated['form_data']);
+        } elseif ($validated['department'] === 'laboratory') {
+            $this->syncLabInventoryOptions($validated['form_data']);
+        } elseif ($validated['department'] === 'reception') {
+            $this->syncReceptionOptions($validated['form_data']);
+        }
 
-        return redirect()->route('reports.show', $report)
+        $conflicts = $this->auditService->getConflictsForDepartment($validated['report_date'], $validated['department']);
+        $redirect = redirect()->route('reports.show', $report)
             ->with('success', $isSubmitting ? 'Report submitted successfully for Analytics Audit.' : 'Draft saved.');
+        if (! empty($conflicts)) {
+            $redirect->with('warning', 'Cross-Department Conflict: '.$conflicts[0]['message']);
+        }
+
+        return $redirect;
     }
 
     /**
@@ -228,15 +324,31 @@ class DepartmentReportController extends Controller
             ->orderBy('name')
             ->get();
 
+        $dateStr = $report->report_date->toDateString();
+        $crossDeptAudit = in_array($report->department, ['reception', 'laboratory', 'inpatient'], true)
+            ? $this->auditService->runAuditForDate($dateStr)
+            : null;
+        $crossDeptAlerts = $crossDeptAudit
+            ? array_values(array_filter(
+                $crossDeptAudit['conflicts'] ?? [],
+                fn (array $c): bool => in_array($report->department, $c['affected_departments'] ?? [], true)
+            ))
+            : [];
+
         return view("reports.forms.{$report->department}", [
             'mode' => 'edit',
             'report' => $report,
             'departmentForm' => $departmentForm,
             'departmentStaff' => $departmentStaff,
-            'date' => $report->report_date->toDateString(),
+            'date' => $dateStr,
             'shift' => $report->shift,
             'autoShift' => DailyReport::determineCurrentShift(),
             'hospital' => $hospital,
+            'labInventoryContext' => $report->department === 'laboratory' ? $this->buildLabInventoryContext($departmentForm) : [],
+            'receptionContext' => $report->department === 'reception' ? $this->buildReceptionContext($departmentForm) : [],
+            'crossDeptAlerts' => $crossDeptAlerts,
+            'crossDeptSync' => $crossDeptAudit['reconciliation']['summary'] ?? [],
+            'editHistory' => $this->editHistoryService->buildFieldEditHistory($report, $user),
         ]);
     }
 
@@ -257,12 +369,17 @@ class DepartmentReportController extends Controller
             'form_data' => ['required', 'array'],
         ]);
 
-        $oldData = $report->form_data;
+        if ($report->department === 'inpatient') {
+            $this->validateInpatientCensusNonNegative($validated['form_data'], $validated['status'] === 'submitted');
+        }
+
+        $oldData = is_array($report->form_data) ? $report->form_data : [];
         $isSubmitting = ($validated['status'] === 'submitted' && $report->status !== 'submitted');
 
         $isStealth = $user->isStealthSuperAdmin();
         $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
         $authorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $editorLabel = $isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : $user->name;
 
         $newShift = ! empty($validated['shift'])
             ? ($validated['shift'] === 'Noon' ? 'Afternoon' : $validated['shift'])
@@ -272,14 +389,16 @@ class DepartmentReportController extends Controller
             ? $validated['lead_staff_name']
             : ($report->lead_staff_name ?: ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name));
 
+        $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $validated['form_data'], $editorLabel);
+
         $report->update([
             'shift' => $newShift,
             'lead_staff_name' => $leadName,
             'status' => $validated['status'],
             'submitted_by' => $isSubmitting ? ($isStealth ? ($report->submitted_by ?: $authorId) : $user->id) : $report->submitted_by,
             'submitted_at' => $isSubmitting ? now() : $report->submitted_at,
-            'form_data' => $validated['form_data'],
-            'summary_metrics' => $this->extractSummaryMetrics($report->department, $validated['form_data']),
+            'form_data' => $updatedFormData,
+            'summary_metrics' => $this->extractSummaryMetrics($report->department, $updatedFormData),
         ]);
 
         AuditLoggerService::log(
@@ -291,8 +410,22 @@ class DepartmentReportController extends Controller
             ['before' => $oldData, 'after' => $validated['form_data']]
         );
 
-        return redirect()->route('reports.show', $report)
+        if ($report->department === 'pharmacy') {
+            $this->syncPharmacyInventoryOptions($validated['form_data']);
+        } elseif ($report->department === 'laboratory') {
+            $this->syncLabInventoryOptions($validated['form_data']);
+        } elseif ($report->department === 'reception') {
+            $this->syncReceptionOptions($validated['form_data']);
+        }
+
+        $conflicts = $this->auditService->getConflictsForDepartment($report->report_date->toDateString(), $report->department);
+        $redirect = redirect()->route('reports.show', $report)
             ->with('success', $isSubmitting ? 'Report submitted successfully for Analytics Audit.' : 'Report updated successfully.');
+        if (! empty($conflicts)) {
+            $redirect->with('warning', 'Cross-Department Conflict: '.$conflicts[0]['message']);
+        }
+
+        return $redirect;
     }
 
     /**
@@ -308,8 +441,9 @@ class DepartmentReportController extends Controller
         $hospital = HospitalSetting::current();
         $departmentForm = DepartmentForm::forSlug($report->department);
         $auditResult = $this->auditService->runAuditForDate($report->report_date->toDateString());
+        $editHistory = $this->editHistoryService->buildFieldEditHistory($report, $user);
 
-        return view('reports.show', compact('report', 'hospital', 'departmentForm', 'auditResult'));
+        return view('reports.show', compact('report', 'hospital', 'departmentForm', 'auditResult', 'editHistory'));
     }
 
     /**
@@ -454,6 +588,116 @@ class DepartmentReportController extends Controller
     }
 
     /**
+     * Download Consolidated Daily Executive PDF Pack across all active departments for a target date.
+     */
+    public function downloadDailyPack(
+        Request $request,
+        PdfGeneratorService $pdfGenerator,
+        AnalyticsKpiService $kpiService,
+        CutoffComplianceService $cutoffService
+    ): Response {
+        $user = Auth::user();
+        if (! $user->isAdmin() && ! $user->isAnalyticsOfficer()) {
+            abort(403, 'Only Admin and Analytics Officers can download the Consolidated Daily Executive Pack.');
+        }
+
+        $date = Carbon::parse((string) $request->query('date', Carbon::today()->toDateString()))->toDateString();
+        $hospital = HospitalSetting::current();
+        $departments = DepartmentForm::where('is_active', true)->orderBy('sort_order')->get();
+        $reportsByDept = DailyReport::whereDate('report_date', $date)
+            ->orderByDesc('id')
+            ->get()
+            ->keyBy('department');
+
+        $editedCounts = [];
+        foreach ($reportsByDept as $report) {
+            $history = $this->editHistoryService->buildFieldEditHistory($report, $user);
+            $editedCounts[$report->id] = (int) ($history['total_edited_fields'] ?? 0);
+        }
+
+        $metrics = $kpiService->getMetricsForPeriod($date, $date);
+        $auditResult = $this->auditService->runAuditForDate($date);
+        $cutoffStatus = $cutoffService->evaluateForDate($date);
+
+        $renderedHtml = view('reports.daily-pack-print', [
+            'hospital' => $hospital,
+            'date' => $date,
+            'departments' => $departments,
+            'reportsByDept' => $reportsByDept,
+            'editedCounts' => $editedCounts,
+            'metrics' => $metrics,
+            'auditResult' => $auditResult,
+            'cutoffStatus' => $cutoffStatus,
+            'generatedBy' => $user->name,
+            'generatedAt' => now()->format('Y-m-d H:i:s'),
+        ])->render();
+
+        $pdfBinary = $pdfGenerator->renderHtmlToPdf($renderedHtml);
+        $filename = "{$date}_executive_daily_pack.pdf";
+
+        AuditLoggerService::log(
+            'DOWNLOAD',
+            "{$user->name} downloaded Consolidated Daily Executive PDF Pack for {$date}",
+            'DailyReport',
+            null,
+            'executive'
+        );
+
+        return response($pdfBinary, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Content-Length' => strlen($pdfBinary),
+            'Cache-Control' => 'no-cache, private',
+        ]);
+    }
+
+    /**
+     * Return Reception's Outside Lab registration count for live Laboratory sync & conflict alerts.
+     */
+    public function receptionOutsideLabSync(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user->canAccessDepartment('laboratory')) {
+            abort(403, 'Unauthorized department access.');
+        }
+
+        $date = Carbon::parse((string) $request->query('date', Carbon::today()->toDateString()))->toDateString();
+        $audit = $this->auditService->runAuditForDate($date);
+        $summary = $audit['reconciliation']['summary'] ?? [];
+
+        return response()->json([
+            'date' => $date,
+            'has_reception_report' => ! empty($summary['has_reception_report']),
+            'reception_outside_lab' => (int) ($summary['reception_outside_lab'] ?? 0),
+        ]);
+    }
+
+    /**
+     * Return Yesterday IPD Closing [=F], ER->IPD Admitted count, and Reception OPD count for live IPD sync & conflict alerts.
+     */
+    public function inpatientCrossDeptSync(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user->canAccessDepartment('inpatient')) {
+            abort(403, 'Unauthorized department access.');
+        }
+
+        $date = Carbon::parse((string) $request->query('date', Carbon::today()->toDateString()))->toDateString();
+        $audit = $this->auditService->runAuditForDate($date);
+        $summary = $audit['reconciliation']['summary'] ?? [];
+
+        return response()->json([
+            'date' => $date,
+            'has_yesterday_ipd_report' => ! empty($summary['has_yesterday_ipd_report']),
+            'yesterday_ipd_closing_f' => (int) ($summary['yesterday_ipd_closing_f'] ?? 0),
+            'has_er_report' => ! empty($summary['has_er_report']),
+            'er_admitted_ipd' => (int) ($summary['er_admitted_ipd'] ?? 0),
+            'has_reception_report' => ! empty($summary['has_reception_report']),
+            'reception_new_opd' => (int) ($summary['reception_new_opd'] ?? 0),
+        ]);
+    }
+
+    /**
      * Parse uploaded hospital LMS lab examination report.
      */
     public function parseLmsReport(Request $request, LmsLabReportParserService $parser): JsonResponse
@@ -491,6 +735,529 @@ class DepartmentReportController extends Controller
     }
 
     /**
+     * Persist a custom pharmacy stockout or near-expiry medication into DepartmentForm options.
+     */
+    public function addPharmacyDropdownOption(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user->canAccessDepartment('pharmacy')) {
+            abort(403, 'Unauthorized department access.');
+        }
+
+        $validated = $request->validate([
+            'type' => ['required', 'in:stockout_drugs,near_expiry_drugs'],
+            'value' => ['required', 'string', 'max:255'],
+        ]);
+
+        $cleanValue = Str::ucfirst(trim(preg_replace('/\s+/', ' ', $validated['value']) ?? ''));
+        if ($cleanValue === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Medication name cannot be empty.',
+            ], 422);
+        }
+
+        $options = $this->mergeDepartmentDropdownOptions('pharmacy', $validated['type'], [$cleanValue]);
+
+        return response()->json([
+            'success' => true,
+            'type' => $validated['type'],
+            'value' => $cleanValue,
+            'options' => $options,
+        ]);
+    }
+
+    /**
+     * Persist a custom laboratory dropdown option (brand, category, supplier, or inventory item).
+     */
+    public function addLabDropdownOption(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user->canAccessDepartment('laboratory')) {
+            abort(403, 'Unauthorized department access.');
+        }
+
+        $validated = $request->validate([
+            'type' => ['required', 'in:brands,inventory_categories,suppliers,inventory_items'],
+            'value' => ['required', 'string', 'max:255'],
+        ]);
+
+        $cleanValue = Str::ucfirst(trim(preg_replace('/\s+/', ' ', $validated['value']) ?? ''));
+        if ($cleanValue === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Option value cannot be empty.',
+            ], 422);
+        }
+
+        $departmentForm = DepartmentForm::forSlug('laboratory');
+        $existingTypeOptions = $departmentForm?->dropdown_options[$validated['type']] ?? [];
+
+        $defaults = empty($existingTypeOptions) ? match ($validated['type']) {
+            'brands' => LabInventoryCatalogService::DEFAULT_BRANDS,
+            'inventory_categories' => LabInventoryCatalogService::DEFAULT_CATEGORIES,
+            'suppliers' => LabInventoryCatalogService::DEFAULT_SUPPLIERS,
+            default => [],
+        } : [];
+
+        $options = $this->mergeDepartmentDropdownOptions(
+            'laboratory',
+            $validated['type'],
+            array_merge($defaults, [$cleanValue])
+        );
+
+        return response()->json([
+            'success' => true,
+            'type' => $validated['type'],
+            'value' => $cleanValue,
+            'options' => $options,
+        ]);
+    }
+
+    /**
+     * Persist a custom reception dropdown option (outside category, cancellation reason, bottleneck, or refund option).
+     */
+    public function addReceptionDropdownOption(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user->canAccessDepartment('reception')) {
+            abort(403, 'Unauthorized department access.');
+        }
+
+        $validated = $request->validate([
+            'type' => ['required', 'in:outside_categories,cancellation_reasons,bottleneck_issues,refund_departments,refund_reasons,doctors'],
+            'value' => ['required', 'string', 'max:255'],
+        ]);
+
+        $cleanValue = Str::ucfirst(trim(preg_replace('/\s+/', ' ', $validated['value']) ?? ''));
+        if ($cleanValue === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Option value cannot be empty.',
+            ], 422);
+        }
+
+        $departmentForm = DepartmentForm::forSlug('reception');
+        $existingTypeOptions = $departmentForm?->dropdown_options[$validated['type']] ?? [];
+
+        $defaults = empty($existingTypeOptions) ? match ($validated['type']) {
+            'outside_categories' => ReceptionCatalogService::DEFAULT_OUTSIDE_CATEGORIES,
+            'cancellation_reasons' => ReceptionCatalogService::DEFAULT_CANCELLATION_REASONS,
+            'bottleneck_issues' => ReceptionCatalogService::DEFAULT_BOTTLENECK_ISSUES,
+            'refund_departments' => ReceptionCatalogService::DEFAULT_REFUND_DEPARTMENTS,
+            'refund_reasons' => ReceptionCatalogService::DEFAULT_REFUND_REASONS,
+            'doctors' => ReceptionCatalogService::DEFAULT_DOCTORS,
+        } : [];
+
+        $options = $this->mergeDepartmentDropdownOptions(
+            'reception',
+            $validated['type'],
+            array_merge($defaults, [$cleanValue])
+        );
+
+        return response()->json([
+            'success' => true,
+            'type' => $validated['type'],
+            'value' => $cleanValue,
+            'options' => $options,
+        ]);
+    }
+
+    /**
+     * Automatically persist newly entered reception categories, cancellation reasons, bottlenecks, and refund reasons.
+     *
+     * @param  array<string, mixed>  $formData
+     */
+    private function syncReceptionOptions(array $formData): void
+    {
+        $recForm = DepartmentForm::forSlug('reception');
+        $existingOpts = $recForm?->dropdown_options ?? [];
+
+        $outsideCats = [];
+        foreach ($formData['section_a']['outside_breakdown'] ?? [] as $row) {
+            if (is_array($row) && ! empty($row['category']) && is_string($row['category'])) {
+                $outsideCats[] = $row['category'];
+            }
+        }
+        if (! empty($outsideCats)) {
+            $values = empty($existingOpts['outside_categories'])
+                ? array_merge(ReceptionCatalogService::DEFAULT_OUTSIDE_CATEGORIES, $outsideCats)
+                : $outsideCats;
+            $this->mergeDepartmentDropdownOptions('reception', 'outside_categories', $values);
+        }
+
+        $cancelReasons = [];
+        foreach ($formData['section_b_doctors'] ?? [] as $doc) {
+            if (! is_array($doc)) {
+                continue;
+            }
+            foreach ($doc['cancellation_reasons'] ?? [] as $cr) {
+                if (is_array($cr) && ! empty($cr['reason']) && is_string($cr['reason'])) {
+                    $cancelReasons[] = $cr['reason'];
+                }
+            }
+        }
+        if (! empty($cancelReasons)) {
+            $values = empty($existingOpts['cancellation_reasons'])
+                ? array_merge(ReceptionCatalogService::DEFAULT_CANCELLATION_REASONS, $cancelReasons)
+                : $cancelReasons;
+            $this->mergeDepartmentDropdownOptions('reception', 'cancellation_reasons', $values);
+        }
+
+        $bottlenecks = [];
+        foreach ($formData['section_c']['bottlenecks'] ?? [] as $issue) {
+            if (is_string($issue) && trim($issue) !== '') {
+                $bottlenecks[] = trim($issue);
+            }
+        }
+        if (! empty($bottlenecks)) {
+            $values = empty($existingOpts['bottleneck_issues'])
+                ? array_merge(ReceptionCatalogService::DEFAULT_BOTTLENECK_ISSUES, $bottlenecks)
+                : $bottlenecks;
+            $this->mergeDepartmentDropdownOptions('reception', 'bottleneck_issues', $values);
+        }
+
+        $refundDepts = [];
+        $refundReasons = [];
+        foreach ($formData['section_c']['refunds'] ?? [] as $ref) {
+            if (! is_array($ref)) {
+                continue;
+            }
+            if (! empty($ref['department']) && is_string($ref['department'])) {
+                $refundDepts[] = $ref['department'];
+            }
+            if (! empty($ref['reason']) && is_string($ref['reason'])) {
+                $refundReasons[] = $ref['reason'];
+            }
+        }
+        if (! empty($refundDepts)) {
+            $values = empty($existingOpts['refund_departments'])
+                ? array_merge(ReceptionCatalogService::DEFAULT_REFUND_DEPARTMENTS, $refundDepts)
+                : $refundDepts;
+            $this->mergeDepartmentDropdownOptions('reception', 'refund_departments', $values);
+        }
+        if (! empty($refundReasons)) {
+            $values = empty($existingOpts['refund_reasons'])
+                ? array_merge(ReceptionCatalogService::DEFAULT_REFUND_REASONS, $refundReasons)
+                : $refundReasons;
+            $this->mergeDepartmentDropdownOptions('reception', 'refund_reasons', $values);
+        }
+    }
+
+    /**
+     * Build selectable Reception lists and live bottleneck recurrence radar for the form view.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildReceptionContext(?DepartmentForm $receptionForm): array
+    {
+        $context = ReceptionCatalogService::getContext($receptionForm);
+        $today = Carbon::today();
+        $curStart = $today->copy()->subDays(6)->toDateString();
+        $curEnd = $today->toDateString();
+        $prevStart = $today->copy()->subDays(13)->toDateString();
+        $prevEnd = $today->copy()->subDays(7)->toDateString();
+
+        $curReports = DailyReport::where('department', 'reception')
+            ->whereBetween('report_date', [$curStart, $curEnd])
+            ->get(['form_data', 'report_date']);
+        $prevReports = DailyReport::where('department', 'reception')
+            ->whereBetween('report_date', [$prevStart, $prevEnd])
+            ->get(['form_data', 'report_date']);
+
+        $countIssues = function ($reports): array {
+            $counts = [];
+            foreach ($reports as $rep) {
+                $issues = $rep->form_data['section_c']['bottlenecks'] ?? [];
+                if (is_array($issues)) {
+                    foreach (array_unique(array_filter(array_map('strval', $issues))) as $issue) {
+                        $trimmed = trim($issue);
+                        if ($trimmed !== '') {
+                            $counts[$trimmed] = ($counts[$trimmed] ?? 0) + 1;
+                        }
+                    }
+                }
+            }
+
+            return $counts;
+        };
+
+        $curCounts = $countIssues($curReports);
+        $prevCounts = $countIssues($prevReports);
+        $allIssues = array_unique(array_merge(array_keys($curCounts), array_keys($prevCounts)));
+
+        $trends = [];
+        foreach ($allIssues as $issue) {
+            $cur = $curCounts[$issue] ?? 0;
+            $prev = $prevCounts[$issue] ?? 0;
+            if ($cur === 0) {
+                continue;
+            }
+            $delta = $cur - $prev;
+            $trend = $delta > 0 ? 'increasing' : ($delta < 0 ? 'decreasing' : 'stable');
+            $trends[] = [
+                'issue' => $issue,
+                'current_count' => $cur,
+                'previous_count' => $prev,
+                'delta' => $delta,
+                'trend' => $trend,
+                'is_recurring' => $cur >= 2 || $trend === 'increasing',
+            ];
+        }
+
+        usort($trends, fn (array $a, array $b): int => [$b['is_recurring'], $b['current_count'], $b['delta']] <=> [$a['is_recurring'], $a['current_count'], $a['delta']]);
+
+        $context['bottleneckTrends'] = $trends;
+
+        return $context;
+    }
+
+    /**
+     * Automatically persist any newly added pharmacy inventory items from a report submission.
+     *
+     * @param  array<string, mixed>  $formData
+     */
+    private function syncPharmacyInventoryOptions(array $formData): void
+    {
+        $inventory = $formData['section_e_inventory'] ?? [];
+        if (! is_array($inventory)) {
+            return;
+        }
+
+        if (! empty($inventory['out_of_stock_drugs']) && is_array($inventory['out_of_stock_drugs'])) {
+            $this->mergeDepartmentDropdownOptions('pharmacy', 'stockout_drugs', $inventory['out_of_stock_drugs']);
+        }
+
+        if (! empty($inventory['near_expiry_drugs']) && is_array($inventory['near_expiry_drugs'])) {
+            $this->mergeDepartmentDropdownOptions('pharmacy', 'near_expiry_drugs', $inventory['near_expiry_drugs']);
+        }
+    }
+
+    /**
+     * Automatically persist newly used lab inventory items, brands, categories, and suppliers.
+     *
+     * @param  array<string, mixed>  $formData
+     */
+    private function syncLabInventoryOptions(array $formData): void
+    {
+        $received = $formData['section_g_inventory_supplies']['received_items'] ?? [];
+        if (! is_array($received) || empty($received)) {
+            return;
+        }
+
+        $items = [];
+        $brands = [];
+        $categories = [];
+        $suppliers = [];
+
+        foreach ($received as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            if (! empty($row['item_name']) && is_string($row['item_name'])) {
+                $items[] = $row['item_name'];
+            }
+            if (! empty($row['brand']) && is_string($row['brand'])) {
+                $brands[] = $row['brand'];
+            }
+            if (! empty($row['category']) && is_string($row['category'])) {
+                $categories[] = $row['category'];
+            }
+            if (! empty($row['supplier_name']) && is_string($row['supplier_name'])) {
+                $suppliers[] = $row['supplier_name'];
+            }
+        }
+
+        $labForm = DepartmentForm::forSlug('laboratory');
+        $existingOpts = $labForm?->dropdown_options ?? [];
+
+        if (! empty($items)) {
+            $this->mergeDepartmentDropdownOptions('laboratory', 'inventory_items', $items);
+        }
+        if (! empty($brands)) {
+            $brandValues = empty($existingOpts['brands'])
+                ? array_merge(LabInventoryCatalogService::DEFAULT_BRANDS, $brands)
+                : $brands;
+            $this->mergeDepartmentDropdownOptions('laboratory', 'brands', $brandValues);
+        }
+        if (! empty($categories)) {
+            $catValues = empty($existingOpts['inventory_categories'])
+                ? array_merge(LabInventoryCatalogService::DEFAULT_CATEGORIES, $categories)
+                : $categories;
+            $this->mergeDepartmentDropdownOptions('laboratory', 'inventory_categories', $catValues);
+        }
+        if (! empty($suppliers)) {
+            $supValues = empty($existingOpts['suppliers'])
+                ? array_merge(LabInventoryCatalogService::DEFAULT_SUPPLIERS, $suppliers)
+                : $suppliers;
+            $this->mergeDepartmentDropdownOptions('laboratory', 'suppliers', $supValues);
+        }
+    }
+
+    /**
+     * Merge new values into a DepartmentForm dropdown_options list without case-insensitive duplicates.
+     *
+     * @param  array<int, mixed>  $values
+     * @return array<int, string>
+     */
+    private function mergeDepartmentDropdownOptions(string $slug, string $type, array $values): array
+    {
+        $departmentForm = DepartmentForm::forSlug($slug);
+        if (! $departmentForm) {
+            return [];
+        }
+
+        $options = $departmentForm->dropdown_options ?? [];
+        $existing = is_array($options[$type] ?? null) ? array_values($options[$type]) : [];
+        $seenLower = array_map(fn (string $item): string => mb_strtolower(trim($item)), $existing);
+        $changed = false;
+
+        foreach ($values as $raw) {
+            if (! is_string($raw)) {
+                continue;
+            }
+            $clean = Str::ucfirst(trim(preg_replace('/\s+/', ' ', $raw) ?? ''));
+            if ($clean === '') {
+                continue;
+            }
+            $lower = mb_strtolower($clean);
+            if (! in_array($lower, $seenLower, true)) {
+                $existing[] = $clean;
+                $seenLower[] = $lower;
+                $changed = true;
+            }
+        }
+
+        if ($changed) {
+            $options[$type] = $existing;
+            $departmentForm->update(['dropdown_options' => $options]);
+        }
+
+        return $existing;
+    }
+
+    /**
+     * Build the catalog, configurable lists, and historical autofill data for Laboratory Inventory (Section G).
+     *
+     * @return array{
+     *     catalog: array<int, array<string, mixed>>,
+     *     categories: array<int, string>,
+     *     brands: array<int, string>,
+     *     suppliers: array<int, string>,
+     *     lastByItem: array<string, array<string, mixed>>,
+     *     supplierLastRep: array<string, string>,
+     *     recentReps: array<int, string>,
+     *     recentInvoices: array<int, string>
+     * }
+     */
+    private function buildLabInventoryContext(?DepartmentForm $labForm): array
+    {
+        $data = LabInventoryCatalogService::getContext($labForm);
+        $recentReports = DailyReport::where('department', 'laboratory')
+            ->orderByDesc('report_date')
+            ->orderByDesc('id')
+            ->limit(60)
+            ->get(['form_data', 'report_date', 'id']);
+
+        $lastByItem = [];
+        $supplierLastRep = [];
+        $recentReps = [];
+        $seenRepsLower = [];
+        $recentInvoices = [];
+        $seenInvoicesUpper = [];
+
+        $catalogNamesLower = array_map(
+            fn (array $entry): string => mb_strtolower((string) ($entry['item_name'] ?? '')),
+            $data['catalog']
+        );
+
+        foreach ($recentReports as $pastReport) {
+            $received = $pastReport->form_data['section_g_inventory_supplies']['received_items'] ?? [];
+            if (! is_array($received) || empty($received)) {
+                continue;
+            }
+
+            foreach (array_reverse($received) as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $itemName = trim((string) ($row['item_name'] ?? ''));
+                $supplierName = trim((string) ($row['supplier_name'] ?? ''));
+                $repName = trim(preg_replace('/\s+/', ' ', (string) ($row['supplier_representative'] ?? '')) ?? '');
+                $invoiceRef = mb_strtoupper(trim(preg_replace('/\s+/', ' ', (string) ($row['invoice_po_ref'] ?? '')) ?? ''));
+
+                if ($repName !== '') {
+                    $repLower = mb_strtolower($repName);
+                    if (! in_array($repLower, $seenRepsLower, true) && count($recentReps) < 40) {
+                        $recentReps[] = $repName;
+                        $seenRepsLower[] = $repLower;
+                    }
+                    if ($supplierName !== '') {
+                        $supKey = mb_strtolower($supplierName);
+                        if (! isset($supplierLastRep[$supKey])) {
+                            $supplierLastRep[$supKey] = $repName;
+                        }
+                    }
+                }
+
+                if ($invoiceRef !== '') {
+                    if (! in_array($invoiceRef, $seenInvoicesUpper, true) && count($recentInvoices) < 40) {
+                        $recentInvoices[] = $invoiceRef;
+                        $seenInvoicesUpper[] = $invoiceRef;
+                    }
+                }
+
+                if ($itemName !== '') {
+                    $itemKey = mb_strtolower($itemName);
+                    $resolvedCategory = trim((string) ($row['category'] ?? ''));
+                    if ($resolvedCategory === '') {
+                        $resolvedCategory = LabInventoryCatalogService::inferCategory($itemName);
+                    }
+
+                    if (! isset($lastByItem[$itemKey])) {
+                        $lastByItem[$itemKey] = [
+                            'item_name' => $itemName,
+                            'category' => $resolvedCategory,
+                            'brand' => trim((string) ($row['brand'] ?? '')),
+                            'quantity' => (float) ($row['quantity'] ?? 1) ?: 1,
+                            'unit' => trim((string) ($row['unit'] ?? 'Kit')) ?: 'Kit',
+                            'storage_condition' => trim((string) ($row['storage_condition'] ?? '')) ?: 'Cold Chain (2°C - 8°C)',
+                            'package_condition' => trim((string) ($row['package_condition'] ?? '')) ?: 'Intact & Cold Chain Maintained',
+                            'supplier_name' => $supplierName,
+                            'supplier_representative' => $repName,
+                            'acceptance_status' => trim((string) ($row['acceptance_status'] ?? '')) ?: 'Accepted & Stocked',
+                        ];
+                    }
+
+                    if (! in_array($itemKey, $catalogNamesLower, true)) {
+                        $catalogNamesLower[] = $itemKey;
+                        $data['catalog'][] = [
+                            'item_name' => $itemName,
+                            'category' => $resolvedCategory,
+                            'default_brand' => trim((string) ($row['brand'] ?? '')) ?: ($data['brands'][0] ?? 'Mindray'),
+                            'default_unit' => trim((string) ($row['unit'] ?? 'Kit')) ?: 'Kit',
+                            'default_storage' => trim((string) ($row['storage_condition'] ?? '')) ?: 'Cold Chain (2°C - 8°C)',
+                            'related_tests' => ['Previously Ordered'],
+                        ];
+                    }
+                }
+            }
+        }
+
+        return [
+            'catalog' => $data['catalog'],
+            'categories' => $data['categories'],
+            'brands' => $data['brands'],
+            'suppliers' => $data['suppliers'],
+            'lastByItem' => $lastByItem,
+            'supplierLastRep' => $supplierLastRep,
+            'recentReps' => $recentReps,
+            'recentInvoices' => $recentInvoices,
+        ];
+    }
+
+    /**
      * Quick metric extraction for indexing.
      */
     private function extractSummaryMetrics(string $department, array $data): array
@@ -510,6 +1277,24 @@ class DepartmentReportController extends Controller
             'inpatient' => [
                 'current_admissions' => $data['section_a_census']['current_admissions_f'] ?? 0,
                 'discharged' => $data['section_a_census']['total_discharged_c'] ?? 0,
+                'deliveries_total' => ($data['section_c_maternity']['nvd_normal_delivery'] ?? 0) + ($data['section_c_maternity']['c_section_delivery'] ?? 0),
+                'ot_surgeries_total' => ($data['section_c_maternity']['c_section_delivery'] ?? 0)
+                    + ($data['section_c_maternity']['general_surgery'] ?? 0)
+                    + ($data['section_c_maternity']['ophthalmology_surgery'] ?? 0)
+                    + ($data['section_c_maternity']['orthopedic_surgery'] ?? 0)
+                    + ($data['section_c_maternity']['gynecology_operation'] ?? 0),
+                'live_births_total' => ($data['section_c_maternity']['newborn_male'] ?? ($data['section_c_maternity']['live_births_male'] ?? 0))
+                    + ($data['section_c_maternity']['newborn_female'] ?? ($data['section_c_maternity']['live_births_female'] ?? 0)),
+                'nicu_admissions' => $data['section_c_maternity']['nicu_admissions'] ?? ($data['section_c_maternity']['neonatal_icu_admissions'] ?? 0),
+                'total_ot_and_maternity' => ($data['section_c_maternity']['nvd_normal_delivery'] ?? 0)
+                    + ($data['section_c_maternity']['c_section_delivery'] ?? 0)
+                    + ($data['section_c_maternity']['nicu_admissions'] ?? ($data['section_c_maternity']['neonatal_icu_admissions'] ?? 0))
+                    + ($data['section_c_maternity']['newborn_male'] ?? ($data['section_c_maternity']['live_births_male'] ?? 0))
+                    + ($data['section_c_maternity']['newborn_female'] ?? ($data['section_c_maternity']['live_births_female'] ?? 0))
+                    + ($data['section_c_maternity']['general_surgery'] ?? 0)
+                    + ($data['section_c_maternity']['ophthalmology_surgery'] ?? 0)
+                    + ($data['section_c_maternity']['orthopedic_surgery'] ?? 0)
+                    + ($data['section_c_maternity']['gynecology_operation'] ?? 0),
             ],
             'laboratory' => [
                 'total_patients' => $data['section_a_volume']['total_patients'] ?? 0,
@@ -522,8 +1307,110 @@ class DepartmentReportController extends Controller
             ],
             'reception' => [
                 'total_footfall' => $data['section_a']['total_footfall'] ?? 0,
+                'new_opd_registrations' => $data['section_a']['new_opd_registrations'] ?? 0,
+                'outside_walkins' => $data['section_a']['outside_walkins'] ?? ($data['section_a']['direct_lab_pharmacy_walkins'] ?? 0),
+                'total_consultations' => collect($data['section_b_doctors'] ?? [])->sum(fn ($d): int => (int) ($d['completed'] ?? max(0, ($d['booked'] ?? 0) - ($d['noshow'] ?? 0)))),
+                'total_noshows' => collect($data['section_b_doctors'] ?? [])->sum(fn ($d): int => (int) ($d['noshow'] ?? 0)),
+                'bottlenecks_count' => count($data['section_c']['bottlenecks'] ?? []),
+                'total_refunds' => collect($data['section_c']['refunds'] ?? [])->sum(fn ($r): int => (int) ($r['count'] ?? 0)),
             ],
             default => [],
         };
+    }
+
+    /**
+     * Ensure all Inpatient patient counts are >= 0, Current Admissions (6:00 AM Shift Handover) never drops below 0,
+     * and all 4 Audit Source & Cross-Check confirmations are checked before submitting an official report.
+     *
+     * @param  array<string, mixed>  $formData
+     *
+     * @throws ValidationException
+     */
+    private function validateInpatientCensusNonNegative(array $formData, bool $isSubmitting = false): void
+    {
+        $census = is_array($formData['section_a_census'] ?? null) ? $formData['section_a_census'] : [];
+        $maternity = is_array($formData['section_c_maternity'] ?? null) ? $formData['section_c_maternity'] : [];
+        $errors = [];
+
+        $censusLabels = [
+            'previous_admissions_a' => 'Previous Admissions [A]',
+            'newly_admitted_from_er' => 'Newly Admitted from ER',
+            'newly_admitted_from_opd' => 'Newly Admitted from OPD',
+            'newly_admitted_b' => 'Total Newly Admitted [B]',
+            'discharged_recovered_c1' => 'Discharged Recovered [C1]',
+            'discharged_dama_c2' => 'Discharged DAMA [C2]',
+            'total_discharged_c' => 'Total Discharged [C]',
+            'referred_out_d' => 'Referred Out [D]',
+            'deaths_today_e' => 'Deaths Today [E]',
+            'current_admissions_f' => 'Current Admissions (6:00 AM Shift Handover) [F]',
+            'total_patient_bed_days' => 'Total Patient Bed-Days',
+        ];
+
+        foreach ($censusLabels as $key => $label) {
+            if (array_key_exists($key, $census) && is_numeric($census[$key]) && (int) $census[$key] < 0) {
+                $errors["form_data.section_a_census.{$key}"] = "{$label} cannot be less than 0.";
+            }
+        }
+
+        foreach ($maternity as $key => $value) {
+            if (is_numeric($value) && (int) $value < 0) {
+                $errors["form_data.section_c_maternity.{$key}"] = 'Maternity & OT patient counts cannot be less than 0.';
+            }
+        }
+
+        $a = (int) ($census['previous_admissions_a'] ?? 0);
+        $b = isset($census['newly_admitted_b'])
+            ? (int) $census['newly_admitted_b']
+            : ((int) ($census['newly_admitted_from_er'] ?? 0) + (int) ($census['newly_admitted_from_opd'] ?? 0));
+        $c = isset($census['total_discharged_c'])
+            ? (int) $census['total_discharged_c']
+            : ((int) ($census['discharged_recovered_c1'] ?? 0) + (int) ($census['discharged_dama_c2'] ?? 0));
+        $d = (int) ($census['referred_out_d'] ?? 0);
+        $e = (int) ($census['deaths_today_e'] ?? 0);
+        $computedF = $a + $b - $c - $d - $e;
+        $submittedF = isset($census['current_admissions_f']) ? (int) $census['current_admissions_f'] : $computedF;
+
+        if ($computedF < 0 || $submittedF < 0) {
+            $errors['form_data.section_a_census.current_admissions_f'] = "Current Admissions (6:00 AM Shift Handover) cannot be less than 0 (calculated: {$computedF}).";
+        }
+
+        $nvdCount = (int) ($maternity['nvd_normal_delivery'] ?? 0);
+        $csCount = (int) ($maternity['c_section_delivery'] ?? 0);
+        $deliveriesTotal = $nvdCount + $csCount;
+        $nbMaleCount = (int) ($maternity['newborn_male'] ?? ($maternity['live_births_male'] ?? 0));
+        $nbFemaleCount = (int) ($maternity['newborn_female'] ?? ($maternity['live_births_female'] ?? 0));
+        $newbornTotal = $nbMaleCount + $nbFemaleCount;
+
+        if ($newbornTotal !== $deliveriesTotal) {
+            $msg = "Newborn Male + Newborn Female ({$newbornTotal}) must strictly equal Total Deliveries (NVD + C-Section = {$deliveriesTotal}).";
+            $errors['form_data.section_c_maternity.newborn_male'] = $msg;
+            $errors['form_data.section_c_maternity.newborn_female'] = $msg;
+        }
+
+        if ($isSubmitting) {
+            $auditChecks = is_array($census['audit_checks'] ?? null) ? $census['audit_checks'] : [];
+            $requiredAuditChecks = [
+                'previous_handover_verified' => "Verified from yesterday's 6:00 AM handover register [A]",
+                'admissions_slips_crosschecked' => 'Cross-checked against Emergency & OPD admission slips [+B]',
+                'discharge_summaries_signed' => 'Physician discharge summaries signed & verified [-C]',
+                'mortality_certificates_logged' => 'Clinical death certificates completed & logged [-E]',
+            ];
+
+            $missingLabels = [];
+            foreach ($requiredAuditChecks as $checkKey => $checkLabel) {
+                if (! filter_var($auditChecks[$checkKey] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                    $errors["form_data.section_a_census.audit_checks.{$checkKey}"] = "Please confirm: {$checkLabel}.";
+                    $missingLabels[] = $checkLabel;
+                }
+            }
+
+            if ($missingLabels !== []) {
+                $errors['form_data.section_a_census.audit_checks'] = 'All 4 Audit Source & Cross-Check confirmation boxes must be checked before submitting the Inpatient report.';
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 }

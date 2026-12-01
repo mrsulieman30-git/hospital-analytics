@@ -49,6 +49,22 @@
             <input type="date" name="date" value="{{ $date }}" onchange="this.form.submit()"
                    class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-mono font-semibold focus:outline-hidden">
 
+            <!-- Edited Only Filter -->
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-700/70 text-amber-800 dark:text-amber-200 font-semibold cursor-pointer select-none">
+                <input type="checkbox" name="edited" value="1" {{ !empty($editedOnly) ? 'checked' : '' }} onchange="this.form.submit()"
+                       class="w-3.5 h-3.5 rounded text-amber-600 border-amber-400 cursor-pointer">
+                <span>Edited Only</span>
+            </label>
+
+            @if(auth()->user()->isAdmin() || auth()->user()->isAnalyticsOfficer())
+                <a href="{{ route('reports.daily-pack', ['date' => $date ?: now()->toDateString()]) }}"
+                   class="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs hover:opacity-90 transition"
+                   title="Download Consolidated Daily Executive Pack PDF">
+                    <i data-lucide="file-archive" class="w-3.5 h-3.5"></i>
+                    <span>Daily Pack PDF</span>
+                </a>
+            @endif
+
             <a href="{{ route('reports.create') }}" class="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-brand-primary text-white shadow-xs hover:opacity-90 transition">
                 <i data-lucide="plus" class="w-3.5 h-3.5"></i>
                 <span>New Form</span>
@@ -91,9 +107,17 @@
                                 {{ $r->lead_staff_name ?? '—' }}
                             </td>
                             <td class="px-4 py-3">
-                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $r->status_badge_class }}">
-                                    {{ ucfirst($r->status) }}
-                                </span>
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $r->status_badge_class }}">
+                                        {{ ucfirst($r->status) }}
+                                    </span>
+                                    @if(($editedCounts[$r->id] ?? 0) > 0)
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700"
+                                              title="{{ $editedCounts[$r->id] }} edited field(s) logged">
+                                            Edited ({{ $editedCounts[$r->id] }})
+                                        </span>
+                                    @endif
+                                </div>
                             </td>
                             <td class="px-4 py-3 text-slate-500">
                                 {{ $r->auditor_name }}

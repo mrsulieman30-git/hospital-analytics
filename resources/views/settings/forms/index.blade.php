@@ -53,11 +53,20 @@
                 </div>
 
                 <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                    <span class="text-[11px] text-slate-400">Status: Active</span>
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11px] font-bold {{ $dept->is_active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400' }}">
+                            {{ $dept->is_active ? 'Active' : 'Inactive' }}
+                        </span>
+                        @if($dept->slug === 'inpatient')
+                            <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">
+                                {{ $hospital->extra_metadata['active_beds_capacity'] ?? 60 }} Beds
+                            </span>
+                        @endif
+                    </div>
                     <a href="{{ route('settings.forms.edit', $dept) }}" 
                        class="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition">
                         <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
-                        <span>Configure Fields & Lists</span>
+                        <span>Configure Department &amp; Lists</span>
                     </a>
                 </div>
             </div>

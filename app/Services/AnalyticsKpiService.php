@@ -13,7 +13,9 @@ class AnalyticsKpiService
      */
     public function getMetricsForPeriod(string $startDate, string $endDate): array
     {
-        $reports = DailyReport::whereBetween('report_date', [$startDate, $endDate])->get();
+        $reports = DailyReport::whereDate('report_date', '>=', Carbon::parse($startDate)->toDateString())
+            ->whereDate('report_date', '<=', Carbon::parse($endDate)->toDateString())
+            ->get();
 
         $pharmacyReports = $reports->where('department', 'pharmacy');
         $erReports = $reports->where('department', 'emergency');
@@ -37,6 +39,7 @@ class AnalyticsKpiService
             'stockout' => 0,
             'brand_unavailable' => 0,
             'did_not_present' => 0,
+            'long_waiting' => 0,
             'unknown' => 0,
             'other' => 0,
         ];
@@ -52,7 +55,9 @@ class AnalyticsKpiService
             $rootCausesSum['stockout'] += (int) ($secC['stockout'] ?? 0);
             $rootCausesSum['brand_unavailable'] += (int) ($secC['brand_unavailable'] ?? 0);
             $rootCausesSum['did_not_present'] += (int) ($secC['did_not_present'] ?? 0);
-            $rootCausesSum['unknown'] += (int) ($secC['unknown'] ?? 0);
+            $longWaitingCount = (int) ($secC['long_waiting'] ?? ($secC['unknown'] ?? 0));
+            $rootCausesSum['long_waiting'] += $longWaitingCount;
+            $rootCausesSum['unknown'] += $longWaitingCount;
             $rootCausesSum['other'] += (int) ($secC['other'] ?? 0);
 
             $secD = $r->form_data['section_d_financials'] ?? [];
@@ -91,6 +96,10 @@ class AnalyticsKpiService
         $totalDama = 0;
         $totalNvd = 0;
         $totalCSections = 0;
+        $totalOtSurgeries = 0;
+        $totalLiveBirths = 0;
+        $totalNicuAdmissions = 0;
+        $totalSectionCSum = 0;
         $totalIpdDeaths = 0;
 
         foreach ($ipdReports as $r) {
@@ -102,8 +111,24 @@ class AnalyticsKpiService
             $totalIpdDeaths += (int) ($secA['deaths_today_e'] ?? 0);
 
             $secC = $r->form_data['section_c_maternity'] ?? [];
-            $totalNvd += (int) ($secC['nvd_normal_delivery'] ?? 0);
-            $totalCSections += (int) ($secC['c_section_delivery'] ?? 0);
+            $nvdCount = (int) ($secC['nvd_normal_delivery'] ?? 0);
+            $csCount = (int) ($secC['c_section_delivery'] ?? 0);
+            $genSurgCount = (int) ($secC['general_surgery'] ?? 0);
+            $ophthSurgCount = (int) ($secC['ophthalmology_surgery'] ?? 0);
+            $orthoSurgCount = (int) ($secC['orthopedic_surgery'] ?? 0);
+            $gynOpCount = (int) ($secC['gynecology_operation'] ?? 0);
+            $nbMaleCount = (int) ($secC['newborn_male'] ?? ($secC['live_births_male'] ?? 0));
+            $nbFemaleCount = (int) ($secC['newborn_female'] ?? ($secC['live_births_female'] ?? 0));
+            $nicuCount = (int) ($secC['nicu_admissions'] ?? ($secC['neonatal_icu_admissions'] ?? 0));
+
+            $totalNvd += $nvdCount;
+            $totalCSections += $csCount;
+            $otCount = $csCount + $genSurgCount + $ophthSurgCount + $orthoSurgCount + $gynOpCount;
+            $totalOtSurgeries += $otCount;
+            $birthsCount = $nbMaleCount + $nbFemaleCount;
+            $totalLiveBirths += $birthsCount;
+            $totalNicuAdmissions += $nicuCount;
+            $totalSectionCSum += $nvdCount + $otCount + $birthsCount + $nicuCount;
         }
 
         $totalCapacityDays = $activeBeds * $daysCount;
@@ -162,21 +187,135 @@ class AnalyticsKpiService
         $testsPerPatientRatio = $totalLabPts > 0 ? round($totalLabTests / $totalLabPts, 2) : 0;
         $partnerSharePercent = $totalLabTests > 0 ? round(($labPartnerTests / $totalLabTests) * 100, 1) : 0;
 
-        // 5. Reception Footfall & Doctor Capture Rate
+        // 5. Reception Footfall, Outside Breakdown, Doctor Consultations, Bottleneck Trends & Refunds
         $totalFootfall = 0;
+        $totalNewOpd = 0;
         $totalDoctorConsultations = 0;
-        $totalDirectWalkins = 0;
+        $totalBookedConsultations = 0;
+        $totalNoShows = 0;
+        $totalOutsideWalkins = 0;
+        $outsideBreakdown = [];
+        $cancellationReasons = [];
+        $currentBottlenecks = [];
+        $refundsByDepartment = [];
+        $totalReceptionRefunds = 0;
 
         foreach ($recReports as $r) {
             $secA = $r->form_data['section_a'] ?? [];
-            $totalFootfall += (int) ($secA['total_footfall'] ?? 0);
-            $totalDirectWalkins += (int) ($secA['direct_lab_pharmacy_walkins'] ?? 0);
+            $newOpd = (int) ($secA['new_opd_registrations'] ?? 0);
+            $outside = (int) ($secA['outside_walkins'] ?? ($secA['direct_lab_pharmacy_walkins'] ?? 0));
+            $totalNewOpd += $newOpd;
+            $totalOutsideWalkins += $outside;
+            $totalFootfall += (int) ($secA['total_footfall'] ?? ($newOpd + $outside));
+
+            if (! empty($secA['outside_breakdown']) && is_array($secA['outside_breakdown'])) {
+                foreach ($secA['outside_breakdown'] as $row) {
+                    if (! is_array($row)) {
+                        continue;
+                    }
+                    $cat = trim((string) ($row['category'] ?? ''));
+                    $cnt = (int) ($row['count'] ?? 0);
+                    if ($cat !== '' && $cnt > 0) {
+                        $outsideBreakdown[$cat] = ($outsideBreakdown[$cat] ?? 0) + $cnt;
+                    }
+                }
+            } elseif ($outside > 0) {
+                $outsideBreakdown['Outside Walk-Ins'] = ($outsideBreakdown['Outside Walk-Ins'] ?? 0) + $outside;
+            }
 
             $secB = $r->form_data['section_b_doctors'] ?? [];
             foreach ($secB as $doc) {
-                $totalDoctorConsultations += (int) ($doc['completed'] ?? 0);
+                $bkd = (int) ($doc['booked'] ?? 0);
+                $ns = (int) ($doc['noshow'] ?? 0);
+                $done = isset($doc['completed'])
+                    ? (int) $doc['completed']
+                    : max(0, $bkd - $ns);
+
+                $totalBookedConsultations += $bkd;
+                $totalNoShows += $ns;
+                $totalDoctorConsultations += $done;
+
+                foreach ($doc['cancellation_reasons'] ?? [] as $cr) {
+                    if (! is_array($cr)) {
+                        continue;
+                    }
+                    $reason = trim((string) ($cr['reason'] ?? ''));
+                    $cnt = (int) ($cr['count'] ?? 0);
+                    if ($reason !== '' && $cnt > 0) {
+                        $cancellationReasons[$reason] = ($cancellationReasons[$reason] ?? 0) + $cnt;
+                    }
+                }
+            }
+
+            $secC = $r->form_data['section_c'] ?? [];
+            $issues = $secC['bottlenecks'] ?? [];
+            if (is_array($issues)) {
+                foreach (array_unique(array_filter(array_map('strval', $issues))) as $issue) {
+                    $cleanIssue = trim($issue);
+                    if ($cleanIssue !== '') {
+                        $currentBottlenecks[$cleanIssue] = ($currentBottlenecks[$cleanIssue] ?? 0) + 1;
+                    }
+                }
+            }
+
+            foreach ($secC['refunds'] ?? [] as $refund) {
+                if (! is_array($refund)) {
+                    continue;
+                }
+                $dept = trim((string) ($refund['department'] ?? 'Other')) ?: 'Other';
+                $reason = trim((string) ($refund['reason'] ?? 'Unspecified')) ?: 'Unspecified';
+                $cnt = max(0, (int) ($refund['count'] ?? 0));
+                if ($cnt <= 0) {
+                    continue;
+                }
+                $totalReceptionRefunds += $cnt;
+                if (! isset($refundsByDepartment[$dept])) {
+                    $refundsByDepartment[$dept] = ['count' => 0, 'reasons' => []];
+                }
+                $refundsByDepartment[$dept]['count'] += $cnt;
+                $refundsByDepartment[$dept]['reasons'][$reason] = ($refundsByDepartment[$dept]['reasons'][$reason] ?? 0) + $cnt;
             }
         }
+
+        // Previous period bottleneck comparison for recurrence & trend direction (increasing / decreasing)
+        $prevEndDate = Carbon::parse($startDate)->subDay()->toDateString();
+        $prevStartDate = Carbon::parse($startDate)->subDays($daysCount)->toDateString();
+        $prevRecReports = DailyReport::where('department', 'reception')
+            ->whereBetween('report_date', [$prevStartDate, $prevEndDate])
+            ->get(['form_data']);
+        $prevBottlenecks = [];
+        foreach ($prevRecReports as $pr) {
+            $issues = $pr->form_data['section_c']['bottlenecks'] ?? [];
+            if (is_array($issues)) {
+                foreach (array_unique(array_filter(array_map('strval', $issues))) as $issue) {
+                    $cleanIssue = trim($issue);
+                    if ($cleanIssue !== '') {
+                        $prevBottlenecks[$cleanIssue] = ($prevBottlenecks[$cleanIssue] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        $bottleneckTrends = [];
+        $allBottleneckNames = array_unique(array_merge(array_keys($currentBottlenecks), array_keys($prevBottlenecks)));
+        foreach ($allBottleneckNames as $issue) {
+            $cur = $currentBottlenecks[$issue] ?? 0;
+            $prev = $prevBottlenecks[$issue] ?? 0;
+            if ($cur === 0 && $prev === 0) {
+                continue;
+            }
+            $delta = $cur - $prev;
+            $trend = $delta > 0 ? 'increasing' : ($delta < 0 ? 'decreasing' : 'stable');
+            $bottleneckTrends[] = [
+                'issue' => $issue,
+                'current_count' => $cur,
+                'previous_count' => $prev,
+                'delta' => $delta,
+                'trend' => $trend,
+                'is_recurring' => $cur >= 2 || $trend === 'increasing',
+            ];
+        }
+        usort($bottleneckTrends, fn (array $a, array $b): int => [$b['is_recurring'], $b['current_count'], $b['delta']] <=> [$a['is_recurring'], $a['current_count'], $a['delta']]);
 
         $doctorCaptureRate = $totalDoctorConsultations > 0 ? round(($totalServedRx / $totalDoctorConsultations) * 100, 1) : 0;
 
@@ -195,6 +334,8 @@ class AnalyticsKpiService
             'net_debt' => $netDebtExposure,
             'tests_per_patient' => $testsPerPatientRatio,
             'sample_rejections' => $totalSampleRejections,
+            'reception_bottlenecks' => $bottleneckTrends,
+            'reception_refunds' => $totalReceptionRefunds,
         ]);
 
         return [
@@ -239,6 +380,10 @@ class AnalyticsKpiService
                 'dama_rate_percent' => $damaRate,
                 'c_section_rate_percent' => $cSectionRate,
                 'total_deliveries' => $totalDeliveries,
+                'total_ot_surgeries' => $totalOtSurgeries,
+                'total_live_births' => $totalLiveBirths,
+                'total_nicu_admissions' => $totalNicuAdmissions,
+                'total_section_c_sum' => $totalSectionCSum,
                 'deaths_count' => $totalIpdDeaths,
                 'active_beds' => $activeBeds,
             ],
@@ -266,9 +411,19 @@ class AnalyticsKpiService
             'reception' => [
                 'total_footfall' => $totalFootfall,
                 'registered_patients' => $totalFootfall,
+                'new_opd_registrations' => $totalNewOpd,
+                'outside_walkins' => $totalOutsideWalkins,
+                'outside_breakdown' => $outsideBreakdown,
+                'direct_lab_pharmacy_walkins' => $totalOutsideWalkins,
+                'total_booked' => $totalBookedConsultations,
                 'total_consultations' => $totalDoctorConsultations,
+                'total_noshows' => $totalNoShows,
+                'cancellation_reasons' => $cancellationReasons,
                 'doctor_capture_rate' => $doctorCaptureRate,
-                'direct_lab_pharmacy_walkins' => $totalDirectWalkins,
+                'bottlenecks' => $bottleneckTrends,
+                'total_bottleneck_incidents' => array_sum($currentBottlenecks),
+                'total_refunds' => $totalReceptionRefunds,
+                'refunds_by_department' => $refundsByDepartment,
             ],
             'smart_alerts' => $smartAlerts,
         ];
@@ -336,6 +491,31 @@ class AnalyticsKpiService
                 'title' => 'Prescription Drop-off Flagged',
                 'description' => "{$data['root_causes']['did_not_present']} patients left OPD consultations without presenting their prescription to the pharmacy ('Pharmacy lama iman').",
                 'recommendation' => 'Direct reception runners to escort OPD patients to the pharmacy dispensing counter.',
+            ];
+        }
+
+        $increasingBottlenecks = array_values(array_filter(
+            $data['reception_bottlenecks'] ?? [],
+            fn (array $b): bool => ($b['trend'] ?? '') === 'increasing' || ($b['is_recurring'] ?? false)
+        ));
+        if (! empty($increasingBottlenecks)) {
+            $top = $increasingBottlenecks[0];
+            $alerts[] = [
+                'type' => 'warning',
+                'category' => 'Reception Bottleneck Radar',
+                'title' => 'Recurring Reception Bottleneck: '.$top['issue'],
+                'description' => "Reported {$top['current_count']} time(s) this period vs {$top['previous_count']} previously (".ucfirst($top['trend']).').',
+                'recommendation' => 'Resolve recurring front-desk workflow or IT printer delays highlighted in Reception Section C.',
+            ];
+        }
+
+        if (($data['reception_refunds'] ?? 0) >= 5) {
+            $alerts[] = [
+                'type' => 'info',
+                'category' => 'Reception Refund Alert',
+                'title' => 'Elevated Service Refunds Logged at Reception',
+                'description' => "{$data['reception_refunds']} department refund(s) were processed at reception across outpatient services.",
+                'recommendation' => 'Audit top refund departments & reasons to minimize preventable service cancellations.',
             ];
         }
 
@@ -487,23 +667,23 @@ class AnalyticsKpiService
             ],
             'reception' => [
                 'department' => 'Reception',
-                'name' => 'Outpatient Registration & Physician OPD',
+                'name' => 'Outpatient Registration, Outside Intake & Refunds',
                 'icon' => 'users',
                 'color' => 'indigo',
-                'status' => $docCapture >= 70 ? 'optimal' : 'warning',
-                'status_badge' => $docCapture >= 70 ? 'Healthy Rx Capture' : 'Prescription Leakage',
+                'status' => ($docCapture >= 70 && ($metrics['reception']['total_refunds'] ?? 0) < 5) ? 'optimal' : 'warning',
+                'status_badge' => $docCapture >= 70 ? 'Healthy OPD Flow' : 'Needs Review',
                 'primary_kpi_label' => 'Doctor Rx Capture',
                 'primary_kpi_value' => "{$docCapture}%",
-                'secondary_metric' => number_format($recFootfall).' Registered Visitors',
-                'headline' => 'Reception processed '.number_format($recFootfall).' visitors and '.number_format($consults)." doctor consultations with {$docCapture}% Rx capture.",
+                'secondary_metric' => number_format($recFootfall).' Visitors ('.number_format($metrics['reception']['outside_walkins'] ?? 0).' Outside)',
+                'headline' => 'Reception processed '.number_format($recFootfall).' visitors ('.number_format($metrics['reception']['new_opd_registrations'] ?? 0).' New OPD, '.number_format($metrics['reception']['outside_walkins'] ?? 0).' Outside), '.number_format($consults).' consultations, and '.number_format($metrics['reception']['total_refunds'] ?? 0).' refunds.',
                 'bullet_points' => [
-                    number_format($recFootfall).' outpatient registrations logged.',
-                    number_format($consults).' doctor consultations completed.',
-                    "{$docCapture}% of physician consultations converted to pharmacy dispenses.",
+                    number_format($metrics['reception']['new_opd_registrations'] ?? 0).' New OPD + '.number_format($metrics['reception']['outside_walkins'] ?? 0).' Outside walk-ins (Lab, X-ray, Ultrasound, Circumcision).',
+                    number_format($consults).' consultations completed ('.number_format($metrics['reception']['total_noshows'] ?? 0).' cancelled/no-show).',
+                    number_format($metrics['reception']['total_refunds'] ?? 0).' departmental refunds & '.number_format($metrics['reception']['total_bottleneck_incidents'] ?? 0).' operational bottleneck incident(s) tracked.',
                 ],
                 'action_recommendation' => $docCapture < 70
-                    ? 'Investigate why patients are walking out to street pharmacies without filling prescribed Rx.'
-                    : 'Outpatient flow is well integrated with pharmacy dispensing.',
+                    ? 'Investigate cancellation causes, recurring reception bottlenecks, and prescription leakage.'
+                    : 'Outpatient flow and clinic completion are tracking within operational target.',
             ],
         ];
 

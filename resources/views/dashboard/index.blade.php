@@ -193,6 +193,24 @@
         @endif
     </div>
 
+    {{-- Cross-Department Conflict Banner for Affected Restricted Station (Reception / Lab / Inpatient) --}}
+    @if(!empty($deptConflicts ?? []))
+        <div class="space-y-2">
+            @foreach($deptConflicts as $conflict)
+                <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 flex items-start gap-3 text-xs text-rose-900 dark:text-rose-200">
+                    <i data-lucide="alert-octagon" class="w-5 h-5 text-rose-600 shrink-0 mt-0.5"></i>
+                    <div>
+                        <div class="font-bold text-sm text-rose-700 dark:text-rose-300">{{ $conflict['title'] }}</div>
+                        <p class="mt-0.5 font-medium">{{ $conflict['message'] }}</p>
+                        @if(!empty($conflict['action']))
+                            <p class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">Action: {{ $conflict['action'] }}</p>
+                        @endif
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    @endif
+
     <!-- 3. Scoped Headline Operational KPI Cards (4 Cards Tailored to Department) -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 
@@ -455,27 +473,32 @@
                 </div>
             </div>
 
-            <!-- Inpatient Card 3: C-Section Rate -->
+            <!-- Inpatient Card 3: Maternity & OT Summary -->
             <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between">
                 <div class="flex items-center justify-between">
                     <span class="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        Maternity C-Section Rate
+                        Maternity &amp; OT Register
                     </span>
                     <div class="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-950/50 text-purple-500 flex items-center justify-center">
                         <i data-lucide="baby" class="w-4 h-4"></i>
                     </div>
                 </div>
                 <div class="my-2">
-                    <div class="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                        {{ $metrics['inpatient']['c_section_rate_percent'] }}%
+                    <div class="flex items-baseline gap-2">
+                        <span class="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                            {{ $metrics['inpatient']['total_section_c_sum'] ?? ($metrics['inpatient']['total_deliveries'] ?? 0) }}
+                        </span>
+                        <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-600 dark:text-purple-400">
+                            C-Sec {{ $metrics['inpatient']['c_section_rate_percent'] }}%
+                        </span>
                     </div>
                     <div class="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
-                        Caesarean sections as % of total deliveries
+                        Deliveries: {{ $metrics['inpatient']['total_deliveries'] ?? 0 }} &bull; OT Surgeries: {{ $metrics['inpatient']['total_ot_surgeries'] ?? 0 }} &bull; Births: {{ $metrics['inpatient']['total_live_births'] ?? 0 }} &bull; NICU: {{ $metrics['inpatient']['total_nicu_admissions'] ?? 0 }}
                     </div>
                 </div>
                 <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                    <span>Clinical Threshold</span>
-                    <strong class="text-slate-700 dark:text-slate-300 font-semibold">WHO &lt; 25%</strong>
+                    <span>Section C Sum Total</span>
+                    <strong class="text-slate-700 dark:text-slate-300 font-semibold">WHO C-Sec &lt; 25%</strong>
                 </div>
             </div>
 
@@ -624,8 +647,8 @@
                     </div>
                 </div>
                 <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                    <span>Direct Walk-ins</span>
-                    <strong class="text-slate-700 dark:text-slate-300 font-semibold">{{ $metrics['reception']['direct_lab_pharmacy_walkins'] ?? 0 }} pts</strong>
+                    <span>Outside Walk-ins</span>
+                    <strong class="text-slate-700 dark:text-slate-300 font-semibold">{{ $metrics['reception']['outside_walkins'] ?? 0 }} pts</strong>
                 </div>
             </div>
 
@@ -648,8 +671,8 @@
                     </div>
                 </div>
                 <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                    <span>Direct Walk-ins</span>
-                    <strong class="text-slate-700 dark:text-slate-300 font-semibold">{{ $metrics['reception']['direct_lab_pharmacy_walkins'] ?? 0 }} pts</strong>
+                    <span>Cancelled / Refunds</span>
+                    <strong class="text-rose-500 font-semibold">{{ $metrics['reception']['total_noshows'] ?? 0 }} cancel &bull; {{ $metrics['reception']['total_refunds'] ?? 0 }} ref</strong>
                 </div>
             </div>
 
@@ -703,6 +726,60 @@
         @endif
 
     </div>
+
+    @if($userDepartmentSlug === 'reception')
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-2.5 text-xs">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-bold text-slate-900 dark:text-white uppercase tracking-wider">Operational Bottlenecks — Recurrence &amp; Trend</h3>
+                    <span class="text-[11px] font-mono text-slate-400">vs prior period</span>
+                </div>
+                @forelse($metrics['reception']['bottlenecks'] ?? [] as $bot)
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border {{ $bot['is_recurring'] ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300/60' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700' }}">
+                        <span class="font-semibold text-slate-800 dark:text-slate-200">{{ $bot['issue'] }}</span>
+                        <div class="flex items-center gap-1.5 font-mono text-[11px] shrink-0">
+                            <span class="font-bold">{{ $bot['current_count'] }}&times;</span>
+                            @if($bot['trend'] === 'increasing')
+                                <span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 font-bold text-[10px]">↑ Increasing (prev {{ $bot['previous_count'] }})</span>
+                            @elseif($bot['trend'] === 'decreasing')
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 font-bold text-[10px]">↓ Decreasing (prev {{ $bot['previous_count'] }})</span>
+                            @else
+                                <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 font-bold text-[10px]">● {{ $bot['is_recurring'] ? 'Recurring' : 'Stable' }}</span>
+                            @endif
+                        </div>
+                    </div>
+                @empty
+                    <div class="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 font-semibold">
+                        Zero operational bottlenecks reported in this period.
+                    </div>
+                @endforelse
+            </div>
+
+            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-2.5 text-xs">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-bold text-slate-900 dark:text-white uppercase tracking-wider">Outside Breakdown &amp; Departmental Refunds</h3>
+                    <span class="font-mono font-bold text-rose-600">{{ $metrics['reception']['total_refunds'] ?? 0 }} refunds</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                    @foreach($metrics['reception']['outside_breakdown'] ?? [] as $catName => $catTotal)
+                        <span class="px-2.5 py-1 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-bold">
+                            {{ $catName }}: {{ number_format($catTotal) }}
+                        </span>
+                    @endforeach
+                </div>
+                @if(!empty($metrics['reception']['refunds_by_department']))
+                    <div class="space-y-1.5 pt-1">
+                        @foreach($metrics['reception']['refunds_by_department'] as $rDept => $rInfo)
+                            <div class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                                <span class="font-bold text-slate-800 dark:text-slate-100">{{ $rDept }}</span>
+                                <span class="font-mono font-bold text-rose-600">{{ $rInfo['count'] }} refunds</span>
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+        </div>
+    @endif
 
     <!-- 4. Department 7-Day Performance Trend Chart & Operational Quick Hub -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -898,125 +975,161 @@
 
 @else
 {{-- ═══════════════════════════════════════════════════════════════════════════════
-     EXECUTIVE ANALYTICS SUITE (Admin & Analytics Officers)
+     EXECUTIVE ANALYTICS SUITE (Admin & Analytics Officers — Summary-First Design)
      ═══════════════════════════════════════════════════════════════════════════════ --}}
-<div x-data="dashboardChartVisibility()" class="space-y-6">
+@php
+    $activeFindings = ($officialInsight && !empty($officialInsight->key_findings))
+        ? $officialInsight->key_findings
+        : ($dynamicExecutiveSummary['key_findings'] ?? []);
+    $smartAlerts = $metrics['smart_alerts'] ?? [];
+    $deptSummaries = $dynamicExecutiveSummary['department_summaries'] ?? [];
+    $totalServiceUsers = $metrics['overall']['total_service_users'] ?? ($metrics['reception']['total_footfall'] + $metrics['pharmacy']['total_served_rx']);
+    $netCreditExposure = $metrics['pharmacy']['net_credit_exposure'] ?? 0;
+@endphp
 
-    <!-- 1. Executive Top Command & Filter Bar -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-4">
-        <!-- Hospital Branding & System Badges -->
-        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-100 dark:border-slate-800/80 pb-4">
-            <div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
+<div x-data="{
+    ...dashboardChartVisibility(),
+    showCustomRange: '{{ $filter }}' === 'custom',
+    openBriefingModal: false,
+    briefingTab: 'matrix',
+    copiedBrief: false,
+    copyLeadershipBrief() {
+        const el = document.getElementById('leadershipBriefExportText');
+        const text = el ? el.innerText.trim() : '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+                this.copiedBrief = true;
+                setTimeout(() => this.copiedBrief = false, 2500);
+            });
+        }
+    }
+}" class="space-y-5">
+
+    <!-- 1. Compact Executive Command Bar -->
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 px-4 py-3.5 lg:px-5 shadow-xs space-y-3">
+        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+            <!-- Left: Title & Live Context -->
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <div class="flex items-center gap-2.5">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                         Executive Analytics Center
                     </span>
-
-                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse mr-1.5"></span>
-                        <span x-text="$store.app.t('active_shift', 'Active Shift')">Active Shift</span>: <strong class="ml-1">Morning (07:00–15:00)</strong>
-                    </span>
-
-                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
-                        <i data-lucide="clock" class="w-3 h-3 mr-1 text-amber-500"></i>
-                        <span x-text="$store.app.t('governance_cutoff', 'Cutoff Deadline')">Cutoff</span>: <strong class="ml-1">{{ $hospital->submission_deadline ?? '08:30' }} AM</strong>
-                    </span>
-                </div>
-
-                <div class="mt-2 flex items-center gap-3">
-                    <h1 class="text-xl lg:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                    <h1 class="text-lg lg:text-xl font-black text-slate-900 dark:text-white tracking-tight">
                         {{ $hospital->hospital_name }}
                     </h1>
-                    <span class="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
-                        Operations Command
-                    </span>
                 </div>
 
-                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-2">
-                    <span>
-                        <i data-lucide="calendar" class="w-3.5 h-3.5 inline mr-1 text-brand-primary"></i>
-                        <span x-text="$store.app.t('period', 'Period')">Period</span>: <strong class="text-slate-800 dark:text-slate-200">{{ $filterLabel }}</strong> ({{ $startDate }} &rarr; {{ $endDate }})
+                <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                    <span class="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
+                    <span class="inline-flex items-center gap-1">
+                        <i data-lucide="calendar" class="w-3.5 h-3.5 text-brand-primary"></i>
+                        <strong class="text-slate-700 dark:text-slate-200">{{ $filterLabel }}</strong>
+                        <span class="font-mono text-[10px] text-slate-400">({{ $startDate }} → {{ $endDate }})</span>
                     </span>
                     <span class="text-slate-300 dark:text-slate-700">&bull;</span>
-                    <span>
-                        <i data-lucide="check-circle-2" class="w-3.5 h-3.5 inline mr-1 text-emerald-500"></i>
-                        Target Daily Compliance Date: <strong class="text-brand-primary font-mono">{{ $targetAuditDate }}</strong>
+                    <span class="inline-flex items-center gap-1" title="Active Shift: Morning (07:00–15:00)">
+                        <i data-lucide="clock" class="w-3.5 h-3.5 text-amber-500"></i>
+                        <span>Cutoff <strong class="text-slate-700 dark:text-slate-200 font-mono">{{ $hospital->submission_deadline ?? '08:30' }} AM</strong></span>
                     </span>
-                </p>
+                </div>
             </div>
 
-            <!-- Header Quick Action CTA: Chart Visibility + AI + Submit -->
+            <!-- Right: Period Tabs, Audit Date & Utility Actions -->
             <div class="flex flex-wrap items-center gap-2">
-                <!-- Quick Chart Visibility Dropdown -->
+                <!-- Period Selector -->
+                <div class="flex flex-wrap items-center gap-0.5 bg-slate-100 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200/70 dark:border-slate-700/70 text-[11px] font-semibold">
+                    <a href="{{ route('dashboard', ['filter' => 'today', 'audit_date' => $targetAuditDate]) }}"
+                       class="px-2.5 py-1 rounded-lg transition {{ $filter === 'today' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
+                        <span x-text="$store.app.t('period_today', 'Today')">Today</span>
+                    </a>
+                    <a href="{{ route('dashboard', ['filter' => 'yesterday', 'audit_date' => $targetAuditDate]) }}"
+                       class="px-2.5 py-1 rounded-lg transition {{ $filter === 'yesterday' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
+                        <span x-text="$store.app.t('period_yesterday', 'Yesterday')">Yesterday</span>
+                    </a>
+                    <a href="{{ route('dashboard', ['filter' => '7_days', 'audit_date' => $targetAuditDate]) }}"
+                       class="px-2.5 py-1 rounded-lg transition {{ $filter === '7_days' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
+                        7D
+                    </a>
+                    <a href="{{ route('dashboard', ['filter' => '30_days', 'audit_date' => $targetAuditDate]) }}"
+                       class="px-2.5 py-1 rounded-lg transition {{ $filter === '30_days' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
+                        30D
+                    </a>
+                    <a href="{{ route('dashboard', ['filter' => 'this_month', 'audit_date' => $targetAuditDate]) }}"
+                       class="px-2.5 py-1 rounded-lg transition {{ $filter === 'this_month' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
+                        Month
+                    </a>
+                    <a href="{{ route('dashboard', ['filter' => 'this_year', 'audit_date' => $targetAuditDate]) }}"
+                       class="px-2.5 py-1 rounded-lg transition {{ $filter === 'this_year' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
+                        Year
+                    </a>
+                    <button type="button"
+                            @click="showCustomRange = !showCustomRange"
+                            class="px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer {{ $filter === 'custom' ? 'bg-brand-primary text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
+                        <i data-lucide="sliders-horizontal" class="w-3 h-3"></i>
+                        <span>Custom</span>
+                    </button>
+                </div>
+
+                <!-- Target Compliance Date -->
+                <form action="{{ route('dashboard') }}" method="GET" class="flex items-center gap-1">
+                    <input type="hidden" name="filter" value="{{ $filter }}">
+                    @if($filter === 'custom')
+                        <input type="hidden" name="start_date" value="{{ $startDate }}">
+                        <input type="hidden" name="end_date" value="{{ $endDate }}">
+                    @endif
+                    <input type="date" name="audit_date" value="{{ $targetAuditDate }}"
+                           onchange="this.form.submit()"
+                           class="px-2.5 py-1.5 text-[11px] rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold focus:outline-hidden cursor-pointer"
+                           title="Daily Shift Sheet Date">
+                </form>
+
+                <!-- Charts View Toggle -->
                 <div class="relative" @keydown.escape.window="openChartMenu = false">
-                    <button type="button" 
+                    <button type="button"
                             @click="openChartMenu = !openChartMenu"
-                            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition shadow-xs cursor-pointer">
-                        <i data-lucide="bar-chart-3" class="w-4 h-4 text-brand-primary"></i>
-                        <span>Charts View</span>
-                        <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full"
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer">
+                        <i data-lucide="bar-chart-3" class="w-3.5 h-3.5 text-brand-primary"></i>
+                        <span>Charts</span>
+                        <span class="font-mono text-[10px] px-1.5 py-0.5 rounded-full"
                               :class="visibleCount === 3 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : (visibleCount > 0 ? 'bg-brand-primary/10 text-brand-primary' : 'bg-rose-500/10 text-rose-600')"
                               x-text="visibleCount + '/3'"></span>
-                        <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 transition" :class="openChartMenu ? 'rotate-180 text-brand-primary' : ''"></i>
                     </button>
 
-                    <!-- Menu Popup -->
                     <div x-show="openChartMenu"
                          x-cloak
                          @click.outside="openChartMenu = false"
                          x-transition:enter="transition ease-out duration-150"
                          x-transition:enter-start="opacity-0 translate-y-1 scale-95"
                          x-transition:enter-end="opacity-100 translate-y-0 scale-100"
-                         x-transition:leave="transition ease-in duration-100"
-                         x-transition:leave-start="opacity-100 translate-y-0 scale-100"
-                         x-transition:leave-end="opacity-0 translate-y-1 scale-95"
                          class="absolute right-0 mt-2 w-72 z-50 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
-                        
-                        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                            <span class="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                                <i data-lucide="eye" class="w-3.5 h-3.5 text-brand-primary"></i>
-                                Visible Dashboard Charts
-                            </span>
+                        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2 text-xs">
+                            <span class="font-bold text-slate-900 dark:text-white">Visible Charts</span>
                             <div class="flex items-center gap-1.5 text-[11px]">
                                 <button type="button" @click="showAllCharts()" class="font-bold text-brand-primary hover:underline cursor-pointer">All</button>
-                                <span class="text-slate-300 dark:text-slate-700">•</span>
-                                <button type="button" @click="hideAllCharts()" class="font-bold text-rose-500 hover:underline cursor-pointer">Hide All</button>
+                                <span class="text-slate-300 dark:text-slate-700">&bull;</span>
+                                <button type="button" @click="hideAllCharts()" class="font-bold text-rose-500 hover:underline cursor-pointer">Hide</button>
                             </div>
                         </div>
-
-                        <div class="space-y-1">
-                            <!-- Toggle 1: Patient Footfall -->
-                            <label class="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition cursor-pointer select-none text-xs">
+                        <div class="space-y-1 text-xs">
+                            <label class="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer select-none">
                                 <div class="flex items-center gap-2">
-                                    <input type="checkbox" 
-                                           :checked="visibleCharts.volume" 
-                                           @change="toggleChart('volume')"
-                                           class="w-3.5 h-3.5 rounded text-brand-primary focus:ring-brand-primary border-slate-300 dark:border-slate-600 dark:bg-slate-900 cursor-pointer">
-                                    <span class="font-medium text-slate-800 dark:text-slate-200">Service Footfall &amp; Velocity</span>
+                                    <input type="checkbox" :checked="visibleCharts.volume" @change="toggleChart('volume')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300 dark:border-slate-600 cursor-pointer">
+                                    <span class="font-medium text-slate-800 dark:text-slate-200">Footfall &amp; Velocity</span>
                                 </div>
                                 <span class="w-2 h-2 rounded-full" :class="visibleCharts.volume ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'"></span>
                             </label>
-
-                            <!-- Toggle 2: Clinical Quality / BOR -->
-                            <label class="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition cursor-pointer select-none text-xs">
+                            <label class="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer select-none">
                                 <div class="flex items-center gap-2">
-                                    <input type="checkbox" 
-                                           :checked="visibleCharts.quality" 
-                                           @change="toggleChart('quality')"
-                                           class="w-3.5 h-3.5 rounded text-brand-primary focus:ring-brand-primary border-slate-300 dark:border-slate-600 dark:bg-slate-900 cursor-pointer">
-                                    <span class="font-medium text-slate-800 dark:text-slate-200">Bed Occupancy (BOR) &amp; Rx Fill</span>
+                                    <input type="checkbox" :checked="visibleCharts.quality" @change="toggleChart('quality')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300 dark:border-slate-600 cursor-pointer">
+                                    <span class="font-medium text-slate-800 dark:text-slate-200">BOR &amp; Rx Fill Rate</span>
                                 </div>
                                 <span class="w-2 h-2 rounded-full" :class="visibleCharts.quality ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'"></span>
                             </label>
-
-                            <!-- Toggle 3: Laboratory Diagnostic Workload -->
-                            <label class="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition cursor-pointer select-none text-xs">
+                            <label class="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer select-none">
                                 <div class="flex items-center gap-2">
-                                    <input type="checkbox" 
-                                           :checked="visibleCharts.lab" 
-                                           @change="toggleChart('lab')"
-                                           class="w-3.5 h-3.5 rounded text-brand-primary focus:ring-brand-primary border-slate-300 dark:border-slate-600 dark:bg-slate-900 cursor-pointer">
-                                    <span class="font-medium text-slate-800 dark:text-slate-200">Laboratory Diagnostics Timeline</span>
+                                    <input type="checkbox" :checked="visibleCharts.lab" @change="toggleChart('lab')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300 dark:border-slate-600 cursor-pointer">
+                                    <span class="font-medium text-slate-800 dark:text-slate-200">Lab Diagnostics Timeline</span>
                                 </div>
                                 <span class="w-2 h-2 rounded-full" :class="visibleCharts.lab ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'"></span>
                             </label>
@@ -1024,802 +1137,637 @@
                     </div>
                 </div>
 
+                <!-- Executive Briefing Drawer Trigger -->
+                <button type="button"
+                        @click="openBriefingModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 transition cursor-pointer">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                    <span>Briefing</span>
+                    @if(count($smartAlerts) > 0)
+                        <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-rose-500 text-white">{{ count($smartAlerts) }}</span>
+                    @endif
+                </button>
+
                 @if(auth()->user() && auth()->user()->isStealthSuperAdmin())
-                    <a href="{{ route('superadmin.deepseek.index', ['date' => $targetAuditDate]) }}" 
-                       class="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition shadow-xs">
-                        <i data-lucide="cpu" class="w-3.5 h-3.5 text-purple-600"></i>
-                        <span>AI Boardroom Console</span>
+                    <a href="{{ route('superadmin.deepseek.index', ['date' => $targetAuditDate]) }}"
+                       class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-purple-600 text-white hover:bg-purple-700 transition">
+                        <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
+                        <span class="hidden sm:inline">AI Console</span>
                     </a>
                 @endif
-                <a href="{{ route('reports.index') }}" 
-                   class="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition shadow-xs">
+
+                <a href="{{ route('reports.daily-pack', ['date' => $targetAuditDate]) }}"
+                   class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition"
+                   title="Download Consolidated Daily Executive PDF Pack for {{ $targetAuditDate }}">
+                    <i data-lucide="file-down" class="w-3.5 h-3.5"></i>
+                    <span class="hidden sm:inline">Daily Pack PDF</span>
+                </a>
+
+                <a href="{{ route('reports.index') }}"
+                   class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition">
                     <i data-lucide="clipboard-list" class="w-3.5 h-3.5 text-brand-primary"></i>
-                    <span>Submissions Register</span>
+                    <span>Submissions</span>
                 </a>
             </div>
         </div>
 
-        <!-- Professional Unified Filter Deck -->
-        <div x-data="{ showCustomRange: '{{ $filter }}' === 'custom' }" class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-1">
-            
-            <!-- Filter Group A: Analytics Range Selector -->
-            <div class="space-y-1.5">
-                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono block">
-                    Analytics Period Scope
-                </span>
-                <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700/80 text-xs font-semibold">
-                    <a href="{{ route('dashboard', ['filter' => 'today', 'audit_date' => $targetAuditDate]) }}" 
-                       class="px-3 py-1.5 rounded-lg transition {{ $filter === 'today' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
-                        <span x-text="$store.app.t('period_today', 'Today')">Today</span>
-                    </a>
-                    <a href="{{ route('dashboard', ['filter' => 'yesterday', 'audit_date' => $targetAuditDate]) }}" 
-                       class="px-3 py-1.5 rounded-lg transition {{ $filter === 'yesterday' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
-                        <span x-text="$store.app.t('period_yesterday', 'Yesterday')">Yesterday</span>
-                    </a>
-                    <a href="{{ route('dashboard', ['filter' => '7_days', 'audit_date' => $targetAuditDate]) }}" 
-                       class="px-3 py-1.5 rounded-lg transition {{ $filter === '7_days' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
-                        <span x-text="$store.app.t('period_7_days', 'Past 7 Days')">Past 7 Days</span>
-                    </a>
-                    <a href="{{ route('dashboard', ['filter' => '30_days', 'audit_date' => $targetAuditDate]) }}" 
-                       class="px-3 py-1.5 rounded-lg transition {{ $filter === '30_days' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
-                        Past 30 Days
-                    </a>
-                    <a href="{{ route('dashboard', ['filter' => 'this_month', 'audit_date' => $targetAuditDate]) }}" 
-                       class="px-3 py-1.5 rounded-lg transition {{ $filter === 'this_month' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
-                        <span x-text="$store.app.t('period_month', 'This Month')">This Month</span>
-                    </a>
-                    <a href="{{ route('dashboard', ['filter' => 'this_year', 'audit_date' => $targetAuditDate]) }}" 
-                       class="px-3 py-1.5 rounded-lg transition {{ $filter === 'this_year' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
-                        <span x-text="$store.app.t('period_year', 'This Year')">This Year</span>
-                    </a>
-                    <button type="button" 
-                            @click="showCustomRange = !showCustomRange" 
-                            class="px-3 py-1.5 rounded-lg transition flex items-center gap-1 {{ $filter === 'custom' ? 'bg-brand-primary text-white shadow-xs font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white' }}">
-                        <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
-                        <span>Custom Range</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Filter Group B: Daily Compliance Audit Target Date Picker -->
-            <div class="space-y-1.5 self-start lg:self-auto">
-                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono block">
-                    Daily Shift Sheet Date
-                </span>
-                <form action="{{ route('dashboard') }}" method="GET" class="flex items-center gap-2">
-                    <input type="hidden" name="filter" value="{{ $filter }}">
-                    @if($filter === 'custom')
-                        <input type="hidden" name="start_date" value="{{ $startDate }}">
-                        <input type="hidden" name="end_date" value="{{ $endDate }}">
-                    @endif
-                    <div class="relative">
-                        <i data-lucide="calendar-check" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-                        <input type="date" name="audit_date" value="{{ $targetAuditDate }}" 
-                               onchange="this.form.submit()"
-                               class="pl-9 pr-3 py-1.5 text-xs rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold focus:outline-hidden cursor-pointer"
-                               title="Select Specific Date to Review Daily Sheet Submissions & Audit">
-                    </div>
-                    <button type="submit" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold transition" title="Refresh">
-                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-                    </button>
-                </form>
-            </div>
-        </div>
-
-        <!-- Custom Date Range Expandable Drawer -->
-        <div x-show="showCustomRange" x-cloak x-transition class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-            <form action="{{ route('dashboard') }}" method="GET" class="flex flex-wrap items-center gap-3 text-xs">
+        <!-- Custom Date Range Drawer -->
+        <div x-show="showCustomRange" x-cloak x-transition class="pt-3 border-t border-slate-100 dark:border-slate-800">
+            <form action="{{ route('dashboard') }}" method="GET" class="flex flex-wrap items-center gap-2.5 text-xs">
                 <input type="hidden" name="filter" value="custom">
                 <input type="hidden" name="audit_date" value="{{ $targetAuditDate }}">
-                
-                <span class="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <i data-lucide="calendar-range" class="w-4 h-4 text-brand-primary"></i>
-                    Custom Analytics Range:
+                <span class="font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                    <i data-lucide="calendar-range" class="w-3.5 h-3.5 text-brand-primary"></i>
+                    Range:
                 </span>
-                
-                <div class="flex items-center gap-2">
-                    <span class="text-slate-400 font-medium">From:</span>
-                    <input type="date" name="start_date" value="{{ $startDate }}" 
-                           class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold focus:outline-hidden">
-                </div>
-
-                <div class="flex items-center gap-2">
-                    <span class="text-slate-400 font-medium">To:</span>
-                    <input type="date" name="end_date" value="{{ $endDate }}" 
-                           class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold focus:outline-hidden">
-                </div>
-
-                <button type="submit" 
-                        class="px-3.5 py-1.5 rounded-lg bg-brand-primary text-white font-bold hover:bg-slate-900 transition shadow-xs">
-                    Apply Custom Range
-                </button>
+                <input type="date" name="start_date" value="{{ $startDate }}" class="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold focus:outline-hidden">
+                <span class="text-slate-400">→</span>
+                <input type="date" name="end_date" value="{{ $endDate }}" class="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold focus:outline-hidden">
+                <button type="submit" class="px-3 py-1 rounded-lg bg-brand-primary text-white font-bold hover:opacity-90 transition cursor-pointer">Apply</button>
             </form>
         </div>
     </div>
 
-    <!-- 2. Streamlined Governance & 4-Point Audit Bar (Clean, Interactive & Playbook Guide) -->
-    @if($auditResult)
-    <div x-data="{ openAuditModal: false, openPlaybookModal: false }" class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 lg:p-5 shadow-xs">
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-            
-            <!-- Left Status -->
-            <div class="flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-xl flex items-center justify-center font-bold {{ $auditResult['overall_status'] === 'verified' ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20' : ($auditResult['overall_status'] === 'warning' ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20' : 'bg-rose-500/10 text-rose-500 border border-rose-500/20') }}">
-                    @if($auditResult['overall_status'] === 'verified')
-                        <i data-lucide="shield-check" class="w-5 h-5"></i>
-                    @elseif($auditResult['overall_status'] === 'warning')
-                        <i data-lucide="alert-triangle" class="w-5 h-5"></i>
-                    @else
-                        <i data-lucide="shield-alert" class="w-5 h-5"></i>
-                    @endif
-                </div>
-
+    @if(!empty($cutoffStatus) && ($cutoffStatus['overdue_count'] ?? 0) > 0)
+        <!-- Automated Governance Cutoff Overdue Banner -->
+        <div class="bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 rounded-2xl px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 shadow-xs text-xs">
+            <div class="flex items-start gap-2.5 text-amber-900 dark:text-amber-200">
+                <i data-lucide="alarm-clock-off" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
                 <div>
-                    <div class="flex items-center space-x-2">
-                        <span class="text-sm font-bold text-slate-900 dark:text-white" x-text="$store.app.t('audit_title', '4-Point Cross-Departmental Audit Engine')">
-                            4-Point Cross-Departmental Audit Engine
-                        </span>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider {{ $auditResult['overall_status'] === 'verified' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : ($auditResult['overall_status'] === 'warning' ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20') }}">
-                            {{ $auditResult['passed_count'] }} of {{ $auditResult['total_checks'] }} Verified
-                        </span>
+                    <div class="font-bold">
+                        Cutoff Overdue Alert ({{ $cutoffStatus['date'] }} &bull; Deadline {{ $cutoffStatus['cutoff_time'] }} AM):
+                        {{ $cutoffStatus['overdue_count'] }} department(s) not yet submitted
                     </div>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">
-                        Cross-departmental reconciliation for Inpatient census, E.R triage handovers, Doctor Rx capture, and stockout persistence.
-                    </p>
+                    <div class="mt-0.5 text-[11px] opacity-90">
+                        @if(!empty($cutoffStatus['missing_departments']))
+                            Missing: <strong>{{ collect($cutoffStatus['missing_departments'])->pluck('name')->implode(', ') }}</strong>
+                        @endif
+                        @if(!empty($cutoffStatus['missing_departments']) && !empty($cutoffStatus['draft_departments']))
+                            &bull;
+                        @endif
+                        @if(!empty($cutoffStatus['draft_departments']))
+                            Pending Draft/Returned: <strong>{{ collect($cutoffStatus['draft_departments'])->pluck('name')->implode(', ') }}</strong>
+                        @endif
+                    </div>
                 </div>
             </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <a href="{{ route('reports.index', ['date' => $cutoffStatus['date']]) }}"
+                   class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px] hover:bg-amber-700 transition">
+                    Review Submissions
+                </a>
+            </div>
+        </div>
+    @endif
 
-            <!-- Middle Quick Badges + Playbook & Inspect Buttons -->
-            <div class="flex flex-wrap items-center gap-2">
-                @php 
-                    $c1 = $auditResult['checks']['check_1_inpatient_census'];
-                    $c2 = $auditResult['checks']['check_2_er_ipd_reconciliation'];
-                    $c3 = $auditResult['checks']['check_3_doctor_pharmacy_capture'];
-                    $c4 = $auditResult['checks']['check_4_stockout_persistence'];
-                @endphp
-                <span class="inline-flex items-center text-[11px] font-medium px-2 py-1 rounded-lg {{ $c1['status'] === 'passed' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300' }}" title="{{ $c1['formula'] ?? '' }}">
-                    <i data-lucide="{{ $c1['status'] === 'passed' ? 'check' : 'x' }}" class="w-3 h-3 mr-1"></i>
-                    1. Census
+    <!-- 2. High-Signal Executive KPI Strip (6 Scannable Summary Tiles) -->
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        <!-- 1. Service Footfall -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" x-text="$store.app.t('kpi_footfall', 'Service Users')">Service Users</span>
+                <span class="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-500 flex items-center justify-center shrink-0">
+                    <i data-lucide="users" class="w-3.5 h-3.5"></i>
                 </span>
-                <span class="inline-flex items-center text-[11px] font-medium px-2 py-1 rounded-lg {{ $c2['status'] === 'passed' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300' }}" title="{{ $c2['formula'] ?? '' }}">
-                    <i data-lucide="{{ $c2['status'] === 'passed' ? 'check' : 'x' }}" class="w-3 h-3 mr-1"></i>
-                    2. ER &rarr; IPD
-                </span>
-                <span class="inline-flex items-center text-[11px] font-medium px-2 py-1 rounded-lg {{ $c3['status'] === 'passed' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300' }}" title="{{ $c3['message'] ?? '' }}">
-                    <i data-lucide="{{ $c3['status'] === 'passed' ? 'check' : 'alert-circle' }}" class="w-3 h-3 mr-1"></i>
-                    3. Rx Capture ({{ $c3['overall_capture_rate'] ?? 0 }}%)
-                </span>
-                <span class="inline-flex items-center text-[11px] font-medium px-2 py-1 rounded-lg {{ $c4['status'] === 'passed' ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300' }}" title="{{ $c4['message'] ?? '' }}">
-                    <i data-lucide="{{ $c4['status'] === 'passed' ? 'check' : 'alert-circle' }}" class="w-3 h-3 mr-1"></i>
-                    4. Stockouts
-                </span>
-
-                <!-- Playbook Button -->
-                <button @click="openPlaybookModal = true; $nextTick(() => window.lucide && lucide.createIcons())" 
-                        class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-50 dark:bg-blue-950/50 text-brand-primary dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 transition cursor-pointer">
-                    <i data-lucide="book-open" class="w-3.5 h-3.5"></i>
-                    <span>How to Use Audit</span>
-                </button>
-
-                <!-- Inspect Proofs Toggle -->
-                <button @click="openAuditModal = !openAuditModal; $nextTick(() => window.lucide && lucide.createIcons())" 
-                        class="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
-                    <i data-lucide="calculator" class="w-3.5 h-3.5 text-brand-primary"></i>
-                    <span x-text="openAuditModal ? 'Hide Proofs' : 'Inspect Proofs'">Inspect Proofs</span>
-                </button>
+            </div>
+            <div class="mt-2 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-black text-slate-900 dark:text-white tracking-tight font-mono">{{ number_format($totalServiceUsers) }}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono">{{ $metrics['reception']['doctor_capture_rate'] }}% Cap</span>
+            </div>
+            <div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                <span>OPD {{ number_format($metrics['reception']['total_footfall']) }}</span>
+                <span>Rx {{ number_format($metrics['pharmacy']['total_served_rx']) }}</span>
             </div>
         </div>
 
-        <!-- Collapsible Audit Proof Drawer -->
-        <div x-show="openAuditModal" x-transition class="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4">
-            
-            <!-- Check 1: Inpatient Bed Census Balance -->
-            <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs space-y-3">
-                <div class="flex items-center justify-between">
-                    <div class="flex items-center space-x-2">
-                        <span class="w-6 h-6 rounded-lg bg-blue-100 dark:bg-blue-900/50 text-brand-primary dark:text-blue-300 flex items-center justify-center font-bold text-xs">1</span>
-                        <strong class="text-slate-900 dark:text-white text-sm">Inpatient Bed Census Balance</strong>
-                    </div>
-                    <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c1['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300' }}">
-                        {{ $c1['badge'] }}
-                    </span>
-                </div>
-
-                <p class="text-slate-600 dark:text-slate-300 text-xs">
-                    {{ $c1['clinical_objective'] ?? 'Enforce mathematical bed integrity and prevent phantom bed occupancy or unrecorded discharges/deaths.' }}
-                </p>
-
-                <!-- Visual Formula Breakdown Chips -->
-                <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                    <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Formula Verification</div>
-                    <div class="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-                        <span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200" title="Previous Midnight Census [A]">
-                            [A] Prev: <strong>{{ $c1['values']['a'] ?? 0 }}</strong>
-                        </span>
-                        <span class="text-slate-400 font-bold">+</span>
-                        <span class="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300" title="Newly Admitted [B]">
-                            [B] Admits: <strong>{{ $c1['values']['b'] ?? 0 }}</strong>
-                        </span>
-                        <span class="text-slate-400 font-bold">-</span>
-                        <span class="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300" title="Total Discharged [C]">
-                            [C] Discharges: <strong>{{ $c1['values']['c'] ?? 0 }}</strong>
-                        </span>
-                        <span class="text-slate-400 font-bold">-</span>
-                        <span class="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300" title="Referred Out [D]">
-                            [D] Referrals: <strong>{{ $c1['values']['d'] ?? 0 }}</strong>
-                        </span>
-                        <span class="text-slate-400 font-bold">-</span>
-                        <span class="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300" title="Deaths Today [E]">
-                            [E] Deaths: <strong>{{ $c1['values']['e'] ?? 0 }}</strong>
-                        </span>
-                        <span class="text-slate-400 font-bold">=</span>
-                        <span class="px-2 py-0.5 rounded font-bold {{ ($c1['status'] === 'passed') ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20' }}">
-                            Expected: <strong>{{ $c1['values']['expectedF'] ?? 0 }}</strong>
-                        </span>
-                        <span class="text-slate-400 font-bold">vs</span>
-                        <span class="px-2 py-0.5 rounded font-bold bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white">
-                            Recorded [F]: <strong>{{ $c1['values']['f'] ?? 0 }}</strong>
-                        </span>
-                    </div>
-                </div>
-
-                <div class="flex items-start space-x-2 text-[11px] p-2 rounded-lg {{ $c1['status'] === 'passed' ? 'bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50/50 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300' }}">
-                    <i data-lucide="{{ $c1['status'] === 'passed' ? 'check-circle-2' : 'alert-octagon' }}" class="w-4 h-4 shrink-0 mt-0.5"></i>
-                    <div>
-                        <div class="font-bold">{{ $c1['message'] }}</div>
-                        <div class="text-slate-500 dark:text-slate-400 mt-0.5">{{ $c1['actionable_recommendation'] }}</div>
-                    </div>
-                </div>
+        <!-- 2. Prescription Fill Rate -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" x-text="$store.app.t('kpi_rx_fill_rate', 'Rx Fill Rate')">Rx Fill Rate</span>
+                <span class="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-500 flex items-center justify-center shrink-0">
+                    <i data-lucide="pill" class="w-3.5 h-3.5"></i>
+                </span>
             </div>
-
-            <!-- Check 2: E.R-to-IPD Admission Reconciliation -->
-            <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs space-y-3">
-                <div class="flex items-center justify-between">
-                    <div class="flex items-center space-x-2">
-                        <span class="w-6 h-6 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center font-bold text-xs">2</span>
-                        <strong class="text-slate-900 dark:text-white text-sm">E.R-to-IPD Custody Reconciliation</strong>
-                    </div>
-                    <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c2['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300' }}">
-                        {{ $c2['badge'] }}
-                    </span>
-                </div>
-
-                <p class="text-slate-600 dark:text-slate-300 text-xs">
-                    {{ $c2['clinical_objective'] ?? 'Ensure every acute patient transferred from Emergency Triage is officially admitted in the Ward.' }}
-                </p>
-
-                <!-- Transfer Bridge Diagram -->
-                <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                    <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Clinical Custody Handover Bridge</div>
-                    <div class="flex items-center justify-between font-mono text-[11px] py-1">
-                        <div class="flex items-center space-x-2">
-                            <span class="px-2 py-1 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 font-bold">
-                                E.R Dispatched: {{ $c2['values']['er_transferred_to_ipd'] ?? 0 }}
-                            </span>
-                        </div>
-                        <div class="flex items-center space-x-1 text-slate-400">
-                            <span class="text-[10px] uppercase font-semibold">Handover</span>
-                            <i data-lucide="arrow-right" class="w-4 h-4 text-brand-primary"></i>
-                        </div>
-                        <div class="flex items-center space-x-2">
-                            <span class="px-2 py-1 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold">
-                                Ward Received: {{ $c2['values']['ipd_admitted_from_er'] ?? 0 }}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="flex items-start space-x-2 text-[11px] p-2 rounded-lg {{ $c2['status'] === 'passed' ? 'bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50/50 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300' }}">
-                    <i data-lucide="{{ $c2['status'] === 'passed' ? 'check-circle-2' : 'alert-octagon' }}" class="w-4 h-4 shrink-0 mt-0.5"></i>
-                    <div>
-                        <div class="font-bold">{{ $c2['message'] }}</div>
-                        <div class="text-slate-500 dark:text-slate-400 mt-0.5">{{ $c2['actionable_recommendation'] }}</div>
-                    </div>
-                </div>
+            <div class="mt-2 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-black text-slate-900 dark:text-white tracking-tight font-mono">{{ $metrics['pharmacy']['prescription_fill_rate'] }}%</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600' }}">
+                    {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'Optimal' : 'Low' }}
+                </span>
             </div>
-
-            <!-- Check 3: Doctor Consultation-to-Pharmacy Capture -->
-            <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs space-y-3">
-                <div class="flex items-center justify-between">
-                    <div class="flex items-center space-x-2">
-                        <span class="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-bold text-xs">3</span>
-                        <strong class="text-slate-900 dark:text-white text-sm">Doctor Consultation-to-Pharmacy Capture</strong>
-                    </div>
-                    <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c3['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300' }}">
-                        {{ $c3['badge'] }}
-                    </span>
-                </div>
-
-                <p class="text-slate-600 dark:text-slate-300 text-xs">
-                    {{ $c3['clinical_objective'] ?? 'Identify prescription leakage ("Pharmacy lama iman") where patients take hospital doctor prescriptions to external street pharmacies.' }}
-                </p>
-
-                <!-- Metric highlights & Drop-off counter -->
-                <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Prescription Capture & Walkout Monitor</span>
-                        <span class="text-[11px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 px-2 py-0.5 rounded">
-                            Pharmacy lama iman: {{ $c3['drop_off_count'] ?? 0 }} patients
-                        </span>
-                    </div>
-
-                    <!-- Capture Progress Bar -->
-                    <div class="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-2 overflow-hidden">
-                        <div class="h-2 rounded-full {{ ($c3['overall_capture_rate'] ?? 0) >= 70 ? 'bg-emerald-500' : 'bg-amber-500' }}" 
-                             style="width: {{ min(100, $c3['overall_capture_rate'] ?? 0) }}%"></div>
-                    </div>
-
-                    <!-- Doctors Breakdown if available -->
-                    @if(!empty($c3['doctors']))
-                        <div class="space-y-1.5 pt-1 max-h-36 overflow-y-auto">
-                            @foreach($c3['doctors'] as $doc)
-                                <div class="flex items-center justify-between text-[11px] p-1.5 rounded bg-slate-50 dark:bg-slate-800">
-                                    <span class="font-semibold text-slate-800 dark:text-slate-200">{{ $doc['doctor'] }}</span>
-                                    <div class="flex items-center space-x-2">
-                                        <span class="text-slate-500">{{ $doc['served_rx'] }}/{{ $doc['consultations'] }} Rx</span>
-                                        <span class="font-mono font-bold {{ $doc['capture_rate'] >= 70 ? 'text-emerald-600' : 'text-amber-600' }}">
-                                            {{ $doc['capture_rate'] }}%
-                                        </span>
-                                    </div>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-
-                <div class="flex items-start space-x-2 text-[11px] p-2 rounded-lg {{ $c3['status'] === 'passed' ? 'bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50/50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300' }}">
-                    <i data-lucide="{{ $c3['status'] === 'passed' ? 'check-circle-2' : 'alert-circle' }}" class="w-4 h-4 shrink-0 mt-0.5"></i>
-                    <div>
-                        <div class="font-bold">{{ $c3['message'] }}</div>
-                        <div class="text-slate-500 dark:text-slate-400 mt-0.5">{{ $c3['actionable_recommendation'] }}</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Check 4: Stockout Persistence & Downtime Tracker -->
-            <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs space-y-3">
-                <div class="flex items-center justify-between">
-                    <div class="flex items-center space-x-2">
-                        <span class="w-6 h-6 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300 flex items-center justify-center font-bold text-xs">4</span>
-                        <strong class="text-slate-900 dark:text-white text-sm">Stockout Persistence & Downtime Tracker</strong>
-                    </div>
-                    <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c4['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300' }}">
-                        {{ $c4['badge'] }}
-                    </span>
-                </div>
-
-                <p class="text-slate-600 dark:text-slate-300 text-xs">
-                    {{ $c4['clinical_objective'] ?? 'Identify chronic medication and laboratory reagent outages (3+ days) to stop clinical service downtime.' }}
-                </p>
-
-                <!-- Rolling 7-day Stockout Monitor -->
-                <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">7-Day Supply Chain Downtime Radar</span>
-                        <span class="text-[10px] text-slate-400 font-mono">Window: Past 7 Days</span>
-                    </div>
-
-                    @if(empty($c4['bottlenecks']))
-                        <div class="flex items-center space-x-2 text-[11px] text-emerald-600 dark:text-emerald-400 py-2">
-                            <i data-lucide="check-circle" class="w-4 h-4"></i>
-                            <span>Clean supply chain: No item has been missing for 3+ consecutive days.</span>
-                        </div>
-                    @else
-                        <div class="space-y-1.5 max-h-36 overflow-y-auto">
-                            @foreach($c4['bottlenecks'] as $bot)
-                                <div class="flex items-center justify-between text-[11px] p-2 rounded bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50">
-                                    <div class="flex items-center space-x-2">
-                                        <span class="font-bold text-[10px] px-1.5 py-0.5 rounded bg-rose-200 dark:bg-rose-900 text-rose-800 dark:text-rose-200 uppercase">
-                                            {{ $bot['department'] }}
-                                        </span>
-                                        <span class="font-bold text-slate-800 dark:text-slate-100">{{ $bot['item'] }}</span>
-                                    </div>
-                                    <span class="font-mono font-bold text-rose-600 dark:text-rose-400">
-                                        {{ $bot['consecutive_days'] }} Days Nil ({{ strtoupper($bot['severity']) }})
-                                    </span>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-
-                <div class="flex items-start space-x-2 text-[11px] p-2 rounded-lg {{ $c4['status'] === 'passed' ? 'bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50/50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300' }}">
-                    <i data-lucide="{{ $c4['status'] === 'passed' ? 'check-circle-2' : 'alert-circle' }}" class="w-4 h-4 shrink-0 mt-0.5"></i>
-                    <div>
-                        <div class="font-bold">{{ $c4['message'] }}</div>
-                        <div class="text-slate-500 dark:text-slate-400 mt-0.5">{{ $c4['actionable_recommendation'] }}</div>
-                    </div>
-                </div>
-            </div>
-
-        </div>
-
-        <!-- 📖 Audit Playbook Modal (How to Use & Executive Protocol) -->
-        <div x-show="openPlaybookModal" 
-             x-transition:enter="transition ease-out duration-200" 
-             x-transition:enter-start="opacity-0" 
-             x-transition:enter-end="opacity-100" 
-             x-transition:leave="transition ease-in duration-150" 
-             x-transition:leave-start="opacity-100" 
-             x-transition:leave-end="opacity-0"
-             @keydown.escape.window="openPlaybookModal = false" 
-             class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
-             style="display: none;">
-            
-            <div @click.away="openPlaybookModal = false" 
-                 class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
-                
-                <!-- Modal Header -->
-                <div class="p-5 lg:p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/50">
-                    <div class="flex items-center space-x-3">
-                        <div class="w-10 h-10 rounded-2xl bg-brand-primary text-white flex items-center justify-center font-bold shadow-md shadow-brand-primary/20">
-                            <i data-lucide="shield-check" class="w-5 h-5"></i>
-                        </div>
-                        <div>
-                            <h3 class="text-base lg:text-lg font-bold text-slate-900 dark:text-white">
-                                4-Point Cross-Departmental Audit Engine — Leadership Playbook
-                            </h3>
-                            <p class="text-xs text-slate-500 dark:text-slate-400">
-                                How hospital directors, administrators, and clinical chiefs use automated reconciliation to stop clinical risk and revenue leakage.
-                            </p>
-                        </div>
-                    </div>
-                    <button @click="openPlaybookModal = false" class="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
-                        <i data-lucide="x" class="w-5 h-5"></i>
-                    </button>
-                </div>
-
-                <!-- Modal Content Scrollable -->
-                <div class="p-6 overflow-y-auto space-y-6 text-slate-700 dark:text-slate-300 text-xs sm:text-sm">
-                    
-                    <!-- Why Cross-Departmental Auditing Matters -->
-                    <div class="p-4 rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 space-y-2">
-                        <div class="flex items-center space-x-2 text-brand-primary dark:text-blue-300 font-bold text-sm">
-                            <i data-lucide="info" class="w-4 h-4"></i>
-                            <span>Why This Audit Exists & What Problem It Solves</span>
-                        </div>
-                        <p class="text-slate-600 dark:text-slate-300 leading-relaxed text-xs">
-                            In traditional hospital workflows, each department (Inpatient, Emergency, Pharmacy, Reception, Laboratory) logs its own numbers in silos. Without cross-departmental auditing, errors go unnoticed: <strong>ward beds are recorded inaccurately, emergency patients transferred to wards go unlogged, patients walk out with prescriptions to outside street pharmacies ("Pharmacy lama iman"), and chronic drug stockouts paralyze care</strong>. This engine runs automatically every day to cross-reconcile all 5 departments with mathematical proof.
-                        </p>
-                    </div>
-
-                    <!-- The 4 Core Checks Detailed -->
-                    <div class="space-y-4">
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400">Detailed Check Breakdown & Leadership Protocols</h4>
-
-                        <!-- Check 1 -->
-                        <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 bg-white dark:bg-slate-900/50">
-                            <div class="flex items-center justify-between">
-                                <span class="font-bold text-sm text-slate-900 dark:text-white flex items-center space-x-2">
-                                    <span class="w-5 h-5 rounded-md bg-blue-500/10 text-brand-primary flex items-center justify-center text-xs">1</span>
-                                    <span>Check 1: Inpatient Bed Census Balance (The Bed Equation)</span>
-                                </span>
-                                <span class="font-mono text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-bold">Formula Proof</span>
-                            </div>
-                            <div class="font-mono text-xs p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 text-brand-primary dark:text-blue-300">
-                                [A: Prev Midnight] + [B: Admissions] - [C: Discharges] - [D: Referrals] - [E: Deaths] == [F: Ending Census]
-                            </div>
-                            <p class="text-xs text-slate-600 dark:text-slate-300">
-                                <strong>Why it matters:</strong> This is the universal law of hospital bed census. If the formula does not equal [F], it indicates unrecorded patient discharges, phantom admissions, or missed death documentation.
-                            </p>
-                            <div class="text-xs text-brand-primary dark:text-blue-300 font-medium">
-                                <strong>Director Action:</strong> If this check fails, immediately request the ward midnight headcount sheet and match it against the nursing discharge clearance slips.
-                            </div>
-                        </div>
-
-                        <!-- Check 2 -->
-                        <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 bg-white dark:bg-slate-900/50">
-                            <div class="flex items-center justify-between">
-                                <span class="font-bold text-sm text-slate-900 dark:text-white flex items-center space-x-2">
-                                    <span class="w-5 h-5 rounded-md bg-amber-500/10 text-amber-600 flex items-center justify-center text-xs">2</span>
-                                    <span>Check 2: E.R-to-IPD Custody Reconciliation (Patient Transit Safety)</span>
-                                </span>
-                                <span class="font-mono text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-bold">Transfer Proof</span>
-                            </div>
-                            <div class="font-mono text-xs p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 text-amber-700 dark:text-amber-300">
-                                Emergency Form [Disposition: Admitted to IPD] == Inpatient Form [Admitted from E.R]
-                            </div>
-                            <p class="text-xs text-slate-600 dark:text-slate-300">
-                                <strong>Why it matters:</strong> Patient handover between Emergency and Wards is a high-risk clinical zone. If E.R sends 5 patients to Inpatient, but the Ward only records 4 admissions from E.R, a patient was either lost in transit, left against medical advice (AMA), or the receiving nurse omitted their file.
-                            </p>
-                            <div class="text-xs text-amber-700 dark:text-amber-300 font-medium">
-                                <strong>Director Action:</strong> Compare the E.R triage transfer register with the Ward admission register to trace the unlogged patient immediately.
-                            </div>
-                        </div>
-
-                        <!-- Check 3 -->
-                        <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 bg-white dark:bg-slate-900/50">
-                            <div class="flex items-center justify-between">
-                                <span class="font-bold text-sm text-slate-900 dark:text-white flex items-center space-x-2">
-                                    <span class="w-5 h-5 rounded-md bg-emerald-500/10 text-emerald-600 flex items-center justify-center text-xs">3</span>
-                                    <span>Check 3: Doctor Consultation-to-Pharmacy Capture & "Pharmacy lama iman"</span>
-                                </span>
-                                <span class="font-mono text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-bold">Revenue Leakage</span>
-                            </div>
-                            <div class="font-mono text-xs p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 text-emerald-700 dark:text-emerald-300">
-                                Outpatient Doctor Consultations vs Hospital Pharmacy Prescriptions Dispensed
-                            </div>
-                            <p class="text-xs text-slate-600 dark:text-slate-300">
-                                <strong>Why it matters:</strong> Pharmacy sales are the primary revenue engine for hospital operations. When doctors write prescriptions and patients do not present them to the hospital pharmacy—flagged as <strong>"Pharmacy lama iman"</strong> (Did not present / left hospital)—they buy the drugs from outside street pharmacies. This reveals out-of-stock formulary lines, price uncompetitiveness, or prescriber leakages.
-                            </p>
-                            <div class="text-xs text-emerald-700 dark:text-emerald-300 font-medium">
-                                <strong>Director Action:</strong> Identify which doctor has low capture (< 70%). Check whether the doctor prescribed non-formulary medications or if the patient walked out due to prices.
-                            </div>
-                        </div>
-
-                        <!-- Check 4 -->
-                        <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 bg-white dark:bg-slate-900/50">
-                            <div class="flex items-center justify-between">
-                                <span class="font-bold text-sm text-slate-900 dark:text-white flex items-center space-x-2">
-                                    <span class="w-5 h-5 rounded-md bg-purple-500/10 text-purple-600 flex items-center justify-center text-xs">4</span>
-                                    <span>Check 4: Stockout Persistence Radar (7-Day Downtime Tracker)</span>
-                                </span>
-                                <span class="font-mono text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-bold">Supply Chain</span>
-                            </div>
-                            <div class="font-mono text-xs p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 text-purple-700 dark:text-purple-300">
-                                Rolling 7-day scan of Pharmacy Out-of-Stock drugs & Laboratory Nil Reagents (&ge; 3 days = Alert)
-                            </div>
-                            <p class="text-xs text-slate-600 dark:text-slate-300">
-                                <strong>Why it matters:</strong> A 1-day stockout is a delivery delay. A 3-to-5 day stockout of essential antibiotics, IV fluids, or lab reagents causes clinical service shutdown, drives patients away, and reduces hospital revenue.
-                            </p>
-                            <div class="text-xs text-purple-700 dark:text-purple-300 font-medium">
-                                <strong>Director Action:</strong> Direct the hospital procurement officer and finance team to issue emergency local purchase orders for any item flagged with 3+ days nil.
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Daily 3-Minute Routine for CEO / Medical Director -->
-                    <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 space-y-2">
-                        <div class="font-bold text-sm text-slate-900 dark:text-white flex items-center space-x-2">
-                            <i data-lucide="check-square" class="w-4 h-4 text-brand-primary"></i>
-                            <span>The 3-Minute Daily Morning Leadership Checklist</span>
-                        </div>
-                        <ol class="list-decimal list-inside space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                            <li><strong>Look at the Top Audit Bar:</strong> Are all 4 checks marked with green checkmarks? If yes, day-close data is mathematically verified.</li>
-                            <li><strong>If Check 1 or 2 Fails:</strong> Intervene immediately before shift changes. Resolve bed and emergency transfer variances.</li>
-                            <li><strong>Check "Pharmacy lama iman":</strong> Review unpresented prescription drop-offs to prevent patient revenue loss.</li>
-                            <li><strong>Check Stockout Radar:</strong> Issue purchase orders for any drug or reagent missing for 3 or more days.</li>
-                        </ol>
-                    </div>
-
-                </div>
-
-                <!-- Modal Footer -->
-                <div class="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end bg-slate-50/50 dark:bg-slate-800/50">
-                    <button @click="openPlaybookModal = false" class="px-5 py-2 rounded-xl bg-brand-primary text-white text-xs font-bold hover:bg-slate-900 transition shadow-xs cursor-pointer">
-                        Understood & Close Playbook
-                    </button>
-                </div>
-
+            <div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                <span>{{ $metrics['pharmacy']['total_served_rx'] }}/{{ $metrics['pharmacy']['total_served_rx'] + $metrics['pharmacy']['total_unserved_patients'] }}</span>
+                <span class="text-rose-500 font-bold">{{ $metrics['pharmacy']['root_causes']['stockout'] ?? 0 }} nil</span>
             </div>
         </div>
+
+        <!-- 3. Bed Occupancy (BOR) -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" x-text="$store.app.t('kpi_bor', 'Bed Occupancy')">Bed Occupancy</span>
+                <span class="w-7 h-7 rounded-lg bg-cyan-50 dark:bg-cyan-950/50 text-cyan-500 flex items-center justify-center shrink-0">
+                    <i data-lucide="bed" class="w-3.5 h-3.5"></i>
+                </span>
+            </div>
+            <div class="mt-2 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-black text-slate-900 dark:text-white tracking-tight font-mono">{{ $metrics['inpatient']['bed_occupancy_rate'] }}%</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono">{{ $metrics['inpatient']['active_beds'] ?? 60 }} beds</span>
+            </div>
+            <div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                <span>ALOS {{ $metrics['inpatient']['average_length_of_stay'] }}d</span>
+                <span>C-Sec {{ $metrics['inpatient']['c_section_rate_percent'] }}%</span>
+            </div>
+        </div>
+
+        <!-- 4. Emergency (E.R) -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" x-text="$store.app.t('kpi_er_conv', 'Emergency (E.R)')">Emergency (E.R)</span>
+                <span class="w-7 h-7 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-500 flex items-center justify-center shrink-0">
+                    <i data-lucide="siren" class="w-3.5 h-3.5"></i>
+                </span>
+            </div>
+            <div class="mt-2 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-black text-slate-900 dark:text-white tracking-tight font-mono">{{ number_format($metrics['emergency']['total_er_cases']) }}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono">{{ $metrics['emergency']['conversion_rate_percent'] }}% IPD</span>
+            </div>
+            <div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                <span>Mort {{ $metrics['emergency']['true_in_er_mortality_rate'] }}%</span>
+                <span>{{ $metrics['emergency']['doa_count'] }} DOA</span>
+            </div>
+        </div>
+
+        <!-- 5. Lab Intensity -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">Lab Intensity</span>
+                <span class="w-7 h-7 rounded-lg bg-purple-50 dark:bg-purple-950/50 text-purple-500 flex items-center justify-center shrink-0">
+                    <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i>
+                </span>
+            </div>
+            <div class="mt-2 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-black text-slate-900 dark:text-white tracking-tight font-mono">{{ $metrics['laboratory']['tests_per_patient_ratio'] }}x</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-mono">{{ $metrics['laboratory']['b2b_partner_share_percent'] }}% B2B</span>
+            </div>
+            <div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                <span>{{ number_format($metrics['laboratory']['total_tests']) }} tests</span>
+                <span>Tests/Pt</span>
+            </div>
+        </div>
+
+        <!-- 6. Net Debt Exposure -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">Net Debt</span>
+                <span class="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                    <i data-lucide="wallet" class="w-3.5 h-3.5"></i>
+                </span>
+            </div>
+            <div class="mt-2 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-black text-slate-900 dark:text-white tracking-tight font-mono">${{ number_format($netCreditExposure, 0) }}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded {{ $netCreditExposure > 0 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' }}">
+                    {{ $netCreditExposure > 0 ? 'Credit' : 'Settled' }}
+                </span>
+            </div>
+            <div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                <span>+${{ number_format($metrics['pharmacy']['debt_taken'] ?? 0, 0) }}</span>
+                <span>-${{ number_format($metrics['pharmacy']['debt_paid'] ?? 0, 0) }}</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Compact Clinical Risk Strip (Only appears when alerts or cross-dept conflicts exist) -->
+    @if(count($smartAlerts) > 0 || !empty($auditResult['conflicts']))
+    <div class="bg-rose-50/80 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/60 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
+            @if(!empty($auditResult['conflicts']))
+                <span class="font-bold text-rose-700 dark:text-rose-300 shrink-0">
+                    {{ count($auditResult['conflicts']) }} Cross-Dept Conflict{{ count($auditResult['conflicts']) > 1 ? 's' : '' }}:
+                </span>
+                <span class="text-slate-700 dark:text-slate-300 truncate">{{ $auditResult['conflicts'][0]['message'] }}</span>
+            @else
+                <span class="font-bold text-rose-700 dark:text-rose-300 shrink-0">{{ count($smartAlerts) }} Active Alert{{ count($smartAlerts) > 1 ? 's' : '' }}:</span>
+                <span class="text-slate-700 dark:text-slate-300 truncate">{{ $smartAlerts[0]['title'] }}</span>
+            @endif
+        </div>
+        <button type="button"
+                @click="briefingTab = 'alerts'; openBriefingModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                class="text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:underline shrink-0 cursor-pointer flex items-center gap-1">
+            <span>Inspect Flags</span>
+            <i data-lucide="arrow-right" class="w-3 h-3"></i>
+        </button>
     </div>
     @endif
 
-    <!-- 3. Headline Operational KPI Command Cards (Hospital-wide) -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        <!-- KPI 1: Hospital Service Footfall (Patients & Service Users) -->
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between">
-            <div class="flex items-center justify-between">
-                <div>
-                    <span class="text-xs font-bold text-slate-400 uppercase tracking-wider" x-text="$store.app.t('kpi_footfall', 'Total Service Users (Footfall)')">
-                        Total Service Users (Footfall)
-                    </span>
-                    <span class="block text-[10px] text-slate-400 font-medium">Facility Care Throughput</span>
-                </div>
-                <div class="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-500 flex items-center justify-center" title="Hospital service footfall without electronic turnstiles: calculated from Reception registrations and Pharmacy walk-in POS purchases">
-                    <i data-lucide="users" class="w-4 h-4"></i>
-                </div>
-            </div>
-            <div class="my-2">
-                <div class="flex items-baseline space-x-2">
-                    <div class="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                        {{ number_format($metrics['overall']['total_service_users'] ?? ($metrics['reception']['total_footfall'] + $metrics['pharmacy']['total_served_rx'])) }}
+    <!-- 3. Governance & Station Compliance Grid (Audit Summary + 5 Stations Side-by-Side) -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+
+        <!-- Left: 4-Point Cross-Departmental Audit Engine (Compact Interactive Card) -->
+        @if($auditResult)
+        @php
+            $c1 = $auditResult['checks']['check_1_inpatient_census'];
+            $c2 = $auditResult['checks']['check_2_er_ipd_reconciliation'];
+            $c3 = $auditResult['checks']['check_3_doctor_pharmacy_capture'];
+            $c4 = $auditResult['checks']['check_4_stockout_persistence'];
+        @endphp
+        <div x-data="{ openAuditModal: false, openPlaybookModal: false, activeCheck: 'c1' }"
+             class="xl:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between gap-3">
+
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 {{ $auditResult['overall_status'] === 'verified' ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20' : ($auditResult['overall_status'] === 'warning' ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20' : 'bg-rose-500/10 text-rose-500 border border-rose-500/20') }}">
+                        <i data-lucide="{{ $auditResult['overall_status'] === 'verified' ? 'shield-check' : ($auditResult['overall_status'] === 'warning' ? 'alert-triangle' : 'shield-alert') }}" class="w-4.5 h-4.5"></i>
                     </div>
-                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono">
-                        Combined
-                    </span>
+                    <div class="min-w-0">
+                        <h2 class="text-xs font-bold text-slate-900 dark:text-white truncate" x-text="$store.app.t('audit_title', '4-Point Cross-Departmental Audit Engine')">
+                            4-Point Cross-Departmental Audit Engine
+                        </h2>
+                        <div class="text-[11px] font-mono text-slate-400">{{ $targetAuditDate }}</div>
+                    </div>
                 </div>
-                <div class="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
-                    {{ number_format($metrics['reception']['total_footfall']) }} Reception Registered &bull; {{ number_format($metrics['pharmacy']['total_served_rx']) }} Pharmacy Served (Walk-in POS)
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full font-mono {{ $auditResult['overall_status'] === 'verified' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : ($auditResult['overall_status'] === 'warning' ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400') }}">
+                        {{ $auditResult['passed_count'] }}/{{ $auditResult['total_checks'] }}
+                    </span>
+                    <button type="button"
+                            @click="openPlaybookModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                            class="p-1.5 rounded-lg text-slate-400 hover:text-brand-primary hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                            title="Audit Playbook">
+                        <i data-lucide="help-circle" class="w-4 h-4"></i>
+                    </button>
+                    <button type="button"
+                            @click="openAuditModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                            class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-brand-primary hover:text-white transition cursor-pointer">
+                        Proofs
+                    </button>
                 </div>
             </div>
-            <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                <span>Doctor Consultations</span>
-                <strong class="text-indigo-600 dark:text-indigo-400 font-bold font-mono">{{ number_format($metrics['reception']['total_consultations']) }} Consults ({{ $metrics['reception']['doctor_capture_rate'] }}% Rx Capture)</strong>
+
+            <!-- 4 Clickable Check Pills (Opens Proof Modal directly on selected check) -->
+            <div class="grid grid-cols-2 gap-2">
+                <button type="button" @click="activeCheck = 'c1'; openAuditModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                        class="flex items-center justify-between px-3 py-2 rounded-xl border text-left text-xs font-semibold transition cursor-pointer {{ $c1['status'] === 'passed' ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400' : 'bg-rose-50/60 dark:bg-rose-950/20 border-rose-200/80 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 hover:border-rose-400' }}">
+                    <span class="truncate">1. Bed Census</span>
+                    <i data-lucide="{{ $c1['status'] === 'passed' ? 'check' : 'x' }}" class="w-3.5 h-3.5 shrink-0"></i>
+                </button>
+
+                <button type="button" @click="activeCheck = 'c2'; openAuditModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                        class="flex items-center justify-between px-3 py-2 rounded-xl border text-left text-xs font-semibold transition cursor-pointer {{ $c2['status'] === 'passed' ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400' : 'bg-rose-50/60 dark:bg-rose-950/20 border-rose-200/80 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 hover:border-rose-400' }}">
+                    <span class="truncate">2. ER → IPD</span>
+                    <i data-lucide="{{ $c2['status'] === 'passed' ? 'check' : 'x' }}" class="w-3.5 h-3.5 shrink-0"></i>
+                </button>
+
+                <button type="button" @click="activeCheck = 'c3'; openAuditModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                        class="flex items-center justify-between px-3 py-2 rounded-xl border text-left text-xs font-semibold transition cursor-pointer {{ $c3['status'] === 'passed' ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400' : 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-900/50 text-amber-700 dark:text-amber-300 hover:border-amber-400' }}">
+                    <span class="truncate">3. Rx ({{ $c3['overall_capture_rate'] ?? 0 }}%)</span>
+                    <i data-lucide="{{ $c3['status'] === 'passed' ? 'check' : 'alert-circle' }}" class="w-3.5 h-3.5 shrink-0"></i>
+                </button>
+
+                <button type="button" @click="activeCheck = 'c4'; openAuditModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                        class="flex items-center justify-between px-3 py-2 rounded-xl border text-left text-xs font-semibold transition cursor-pointer {{ $c4['status'] === 'passed' ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400' : 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-900/50 text-amber-700 dark:text-amber-300 hover:border-amber-400' }}">
+                    <span class="truncate">4. Stockouts</span>
+                    <i data-lucide="{{ $c4['status'] === 'passed' ? 'check' : 'alert-circle' }}" class="w-3.5 h-3.5 shrink-0"></i>
+                </button>
+            </div>
+
+            @if(!empty($auditResult['conflicts']))
+                <div class="p-2.5 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-300/70 dark:border-rose-800/60 text-[11px] text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+                    <span class="font-bold truncate">Reception Sync Conflict: {{ $auditResult['conflicts'][0]['title'] }}</span>
+                    <button type="button" @click="activeCheck = 'c5'; openAuditModal = true" class="font-bold underline shrink-0 cursor-pointer">Resolve</button>
+                </div>
+            @endif
+
+            <!-- Audit Proofs Modal (Details on demand, tabbed) -->
+            <div x-show="openAuditModal" x-cloak @keydown.escape.window="openAuditModal = false"
+                 class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+                <div @click.away="openAuditModal = false"
+                     class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <i data-lucide="calculator" class="w-4.5 h-4.5 text-brand-primary"></i>
+                            <h3 class="text-sm font-bold text-slate-900 dark:text-white">Audit Verification Proofs &bull; <span class="font-mono text-brand-primary">{{ $targetAuditDate }}</span></h3>
+                        </div>
+                        <button type="button" @click="openAuditModal = false" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer">
+                            <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+
+                    <!-- Modal Tabs -->
+                    <div class="px-5 pt-3 flex flex-wrap gap-1.5 border-b border-slate-100 dark:border-slate-800 pb-3 text-xs font-semibold">
+                        <button type="button" @click="activeCheck = 'c1'" :class="activeCheck === 'c1' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">1. Bed Census</button>
+                        <button type="button" @click="activeCheck = 'c2'" :class="activeCheck === 'c2' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">2. ER → IPD</button>
+                        <button type="button" @click="activeCheck = 'c3'" :class="activeCheck === 'c3' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">3. Rx Capture</button>
+                        <button type="button" @click="activeCheck = 'c4'" :class="activeCheck === 'c4' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">4. Stockouts</button>
+                        <button type="button" @click="activeCheck = 'c5'" :class="activeCheck === 'c5' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">5. Reception Sync</button>
+                    </div>
+
+                    <div class="p-5 overflow-y-auto text-xs space-y-4">
+                        <!-- Check 1 Panel -->
+                        <div x-show="activeCheck === 'c1'" class="space-y-3">
+                            <div class="flex items-center justify-between">
+                                <strong class="text-sm text-slate-900 dark:text-white">Inpatient Bed Census Balance</strong>
+                                <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c1['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300' }}">{{ $c1['badge'] }}</span>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                                <span class="px-2 py-0.5 rounded bg-white dark:bg-slate-900">[A] Prev: <strong>{{ $c1['values']['a'] ?? 0 }}</strong></span>
+                                <span>+</span>
+                                <span class="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">[B] Admits: <strong>{{ $c1['values']['b'] ?? 0 }}</strong></span>
+                                <span>-</span>
+                                <span class="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300">[C] Disch: <strong>{{ $c1['values']['c'] ?? 0 }}</strong></span>
+                                <span>-</span>
+                                <span class="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">[D] Ref: <strong>{{ $c1['values']['d'] ?? 0 }}</strong></span>
+                                <span>-</span>
+                                <span class="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">[E] Deaths: <strong>{{ $c1['values']['e'] ?? 0 }}</strong></span>
+                                <span>=</span>
+                                <span class="px-2 py-0.5 rounded font-bold bg-brand-primary/10 text-brand-primary">Expected: {{ $c1['values']['expectedF'] ?? 0 }}</span>
+                                <span>vs</span>
+                                <span class="px-2 py-0.5 rounded font-bold bg-slate-200 dark:bg-slate-700">Actual [F]: {{ $c1['values']['f'] ?? 0 }}</span>
+                            </div>
+                            <div class="p-3 rounded-xl {{ $c1['status'] === 'passed' ? 'bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50/70 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300' }}">
+                                <div class="font-bold">{{ $c1['message'] }}</div>
+                                <div class="text-slate-600 dark:text-slate-400 mt-1">{{ $c1['actionable_recommendation'] }}</div>
+                            </div>
+                        </div>
+
+                        <!-- Check 2 Panel -->
+                        <div x-show="activeCheck === 'c2'" class="space-y-3">
+                            <div class="flex items-center justify-between">
+                                <strong class="text-sm text-slate-900 dark:text-white">E.R-to-IPD Custody Reconciliation</strong>
+                                <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c2['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300' }}">{{ $c2['badge'] }}</span>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between font-mono text-[11px]">
+                                <span class="px-2.5 py-1 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 font-bold">E.R Dispatched: {{ $c2['values']['er_transferred_to_ipd'] ?? 0 }}</span>
+                                <span class="text-slate-400">Handover →</span>
+                                <span class="px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold">Ward Received: {{ $c2['values']['ipd_admitted_from_er'] ?? 0 }}</span>
+                            </div>
+                            <div class="p-3 rounded-xl {{ $c2['status'] === 'passed' ? 'bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50/70 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300' }}">
+                                <div class="font-bold">{{ $c2['message'] }}</div>
+                                <div class="text-slate-600 dark:text-slate-400 mt-1">{{ $c2['actionable_recommendation'] }}</div>
+                            </div>
+                        </div>
+
+                        <!-- Check 3 Panel -->
+                        <div x-show="activeCheck === 'c3'" class="space-y-3">
+                            <div class="flex items-center justify-between">
+                                <strong class="text-sm text-slate-900 dark:text-white">Doctor Consultation-to-Pharmacy Capture</strong>
+                                <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c3['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300' }}">{{ $c3['badge'] }}</span>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <span class="font-bold text-slate-700 dark:text-slate-300">Overall Capture: {{ $c3['overall_capture_rate'] ?? 0 }}%</span>
+                                    <span class="font-bold text-rose-600 dark:text-rose-400">Walkouts ("Pharmacy lama iman"): {{ $c3['drop_off_count'] ?? 0 }}</span>
+                                </div>
+                                <div class="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
+                                    <div class="h-2 rounded-full {{ ($c3['overall_capture_rate'] ?? 0) >= 70 ? 'bg-emerald-500' : 'bg-amber-500' }}" style="width: {{ min(100, $c3['overall_capture_rate'] ?? 0) }}%"></div>
+                                </div>
+                                @if(!empty($c3['doctors']))
+                                    <div class="space-y-1 pt-1 max-h-44 overflow-y-auto">
+                                        @foreach($c3['doctors'] as $doc)
+                                            <div class="flex items-center justify-between p-1.5 rounded bg-white dark:bg-slate-900">
+                                                <span class="font-semibold text-slate-800 dark:text-slate-200">{{ $doc['doctor'] }}</span>
+                                                <div class="flex items-center gap-2 font-mono">
+                                                    <span class="text-slate-400">{{ $doc['served_rx'] }}/{{ $doc['consultations'] }}</span>
+                                                    <span class="font-bold {{ $doc['capture_rate'] >= 70 ? 'text-emerald-600' : 'text-amber-600' }}">{{ $doc['capture_rate'] }}%</span>
+                                                </div>
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @endif
+                            </div>
+                            <div class="p-3 rounded-xl {{ $c3['status'] === 'passed' ? 'bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50/70 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300' }}">
+                                <div class="font-bold">{{ $c3['message'] }}</div>
+                                <div class="text-slate-600 dark:text-slate-400 mt-1">{{ $c3['actionable_recommendation'] }}</div>
+                            </div>
+                        </div>
+
+                        <!-- Check 4 Panel -->
+                        <div x-show="activeCheck === 'c4'" class="space-y-3">
+                            <div class="flex items-center justify-between">
+                                <strong class="text-sm text-slate-900 dark:text-white">7-Day Stockout Persistence Radar</strong>
+                                <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ $c4['status'] === 'passed' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300' }}">{{ $c4['badge'] }}</span>
+                            </div>
+                            @if(empty($c4['bottlenecks']))
+                                <div class="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 font-semibold">
+                                    Clean supply chain: No item missing for 3+ consecutive days.
+                                </div>
+                            @else
+                                <div class="space-y-1.5 max-h-48 overflow-y-auto">
+                                    @foreach($c4['bottlenecks'] as $bot)
+                                        <div class="flex items-center justify-between p-2 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/50">
+                                            <div class="flex items-center gap-2">
+                                                <span class="font-bold text-[10px] px-1.5 py-0.5 rounded bg-rose-200 dark:bg-rose-900 text-rose-800 dark:text-rose-200 uppercase">{{ $bot['department'] }}</span>
+                                                <span class="font-bold text-slate-800 dark:text-slate-100">{{ $bot['item'] }}</span>
+                                            </div>
+                                            <span class="font-mono font-bold text-rose-600 dark:text-rose-400">{{ $bot['consecutive_days'] }}d ({{ strtoupper($bot['severity']) }})</span>
+                                        </div>
+                                    @endforeach
+                                </div>
+                            @endif
+                            <div class="p-3 rounded-xl {{ $c4['status'] === 'passed' ? 'bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50/70 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300' }}">
+                                <div class="font-bold">{{ $c4['message'] }}</div>
+                                <div class="text-slate-600 dark:text-slate-400 mt-1">{{ $c4['actionable_recommendation'] }}</div>
+                            </div>
+                        </div>
+
+                        <!-- Check 5 Panel: Reception <-> Departments Reconciliation -->
+                        <div x-show="activeCheck === 'c5'" class="space-y-3">
+                            <div class="flex items-center justify-between">
+                                <strong class="text-sm text-slate-900 dark:text-white">Reception &harr; Departments Patient Sync</strong>
+                                <span class="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded-full {{ empty($auditResult['conflicts']) ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300' }}">
+                                    {{ empty($auditResult['conflicts']) ? 'Reconciled' : count($auditResult['conflicts']).' Conflict(s)' }}
+                                </span>
+                            </div>
+                            @php $recSum = $auditResult['reconciliation']['summary'] ?? []; @endphp
+                            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                                <div class="p-2 rounded bg-slate-50 dark:bg-slate-800/60">Reception Total: <strong>{{ $recSum['reception_total_registered'] ?? 0 }}</strong></div>
+                                <div class="p-2 rounded bg-slate-50 dark:bg-slate-800/60">Rec Outside Lab: <strong>{{ $recSum['reception_outside_lab'] ?? 0 }}</strong></div>
+                                <div class="p-2 rounded bg-slate-50 dark:bg-slate-800/60">Lab Outside Pts: <strong>{{ $recSum['lab_outside_patients'] ?? 0 }}</strong></div>
+                                <div class="p-2 rounded bg-slate-50 dark:bg-slate-800/60">Rec New OPD: <strong>{{ $recSum['reception_new_opd'] ?? 0 }}</strong></div>
+                                <div class="p-2 rounded bg-slate-50 dark:bg-slate-800/60">IPD from OPD: <strong>{{ $recSum['ipd_from_opd'] ?? 0 }}</strong></div>
+                                <div class="p-2 rounded bg-slate-50 dark:bg-slate-800/60">IPD Mat &amp; OT: <strong>{{ $recSum['ipd_maternity_and_ot'] ?? 0 }}</strong></div>
+                            </div>
+                            @forelse($auditResult['conflicts'] ?? [] as $conflict)
+                                <div class="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300">
+                                    <div class="font-bold">{{ $conflict['title'] }}</div>
+                                    <div class="mt-0.5">{{ $conflict['message'] }}</div>
+                                    <div class="text-[11px] opacity-80 mt-1">{{ $conflict['action'] ?? '' }}</div>
+                                </div>
+                            @empty
+                                <div class="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 font-semibold">
+                                    All Reception outside &amp; outpatient registrations reconcile cleanly across Laboratory and Inpatient departments.
+                                </div>
+                            @endforelse
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Playbook Modal (Accessible from ? button) -->
+            <div x-show="openPlaybookModal" x-cloak @keydown.escape.window="openPlaybookModal = false"
+                 class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+                <div @click.away="openPlaybookModal = false"
+                     class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                        <h3 class="text-sm font-bold text-slate-900 dark:text-white">4-Point Audit Engine — Quick Playbook</h3>
+                        <button type="button" @click="openPlaybookModal = false" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer">
+                            <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                    <div class="p-5 overflow-y-auto space-y-3 text-xs text-slate-600 dark:text-slate-300">
+                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+                            <div class="font-bold text-slate-900 dark:text-white">1. Inpatient Bed Census Balance</div>
+                            <div class="font-mono text-[11px] text-brand-primary">[Prev] + [Admits] - [Discharges] - [Referrals] - [Deaths] == [Ending Census]</div>
+                        </div>
+                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+                            <div class="font-bold text-slate-900 dark:text-white">2. E.R-to-IPD Custody Reconciliation</div>
+                            <div class="font-mono text-[11px] text-amber-600">E.R Dispositions to IPD == Inpatient Admissions from E.R</div>
+                        </div>
+                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+                            <div class="font-bold text-slate-900 dark:text-white">3. Doctor Rx Capture ("Pharmacy lama iman")</div>
+                            <div>Tracks OPD consultations captured by the hospital pharmacy vs external walkouts.</div>
+                        </div>
+                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+                            <div class="font-bold text-slate-900 dark:text-white">4. Stockout Persistence (7-Day Radar)</div>
+                            <div>Flags drugs or lab reagents out of stock for 3+ consecutive days.</div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
+        @endif
 
-        <!-- KPI 2: Prescription Fill Rate -->
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-400 uppercase tracking-wider" x-text="$store.app.t('kpi_rx_fill_rate', 'Prescription Fill Rate')">
-                    Prescription Fill Rate
-                </span>
-                <div class="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-500 flex items-center justify-center">
-                    <i data-lucide="pill" class="w-4 h-4"></i>
-                </div>
+        <!-- Right: Department Operational Stations (5 Scannable Compliance Tiles) -->
+        <div class="{{ $auditResult ? 'xl:col-span-7' : 'xl:col-span-12' }} bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <h2 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider"
+                    x-text="$store.app.t('dept_command_title', 'Department Operational Stations')">
+                    Department Operational Stations
+                </h2>
+                <span class="text-[11px] font-mono text-slate-400">Sheets for {{ $targetAuditDate }}</span>
             </div>
-            <div class="my-2">
-                <div class="flex items-baseline space-x-2">
-                    <span class="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                        {{ $metrics['pharmacy']['prescription_fill_rate'] }}%
-                    </span>
-                    <span class="text-xs font-bold px-2 py-0.5 rounded-full {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600' }}">
-                        {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'Optimal' : 'Under Target' }}
-                    </span>
-                </div>
-                <div class="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
-                    {{ $metrics['pharmacy']['total_served_rx'] }} Served / {{ $metrics['pharmacy']['total_served_rx'] + $metrics['pharmacy']['total_unserved_patients'] }} Total
-                </div>
-            </div>
-            <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                <span>Stockout Loss Patients</span>
-                <strong class="text-rose-500 font-bold font-mono">{{ $metrics['pharmacy']['root_causes']['stockout'] ?? 0 }} pts</strong>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
+                @foreach($departments as $dept)
+                    @php
+                        $sub = $dailySubmissions->get($dept->slug);
+                        $heroVal = '—';
+                        $subVal = 'Awaiting sheet';
+                        if ($sub) {
+                            if ($dept->slug === 'pharmacy') {
+                                $heroVal = ($sub->summary_metrics['fill_rate_percent'] ?? 0) . '%';
+                                $subVal = number_format($sub->form_data['section_a']['total_served_rx'] ?? 0) . ' Rx';
+                            } elseif ($dept->slug === 'inpatient') {
+                                $configuredBeds = max(1, (int) ($metrics['inpatient']['active_beds'] ?? $hospital->extra_metadata['active_beds_capacity'] ?? 60));
+                                $heroVal = round((($sub->form_data['section_a_census']['current_admissions_f'] ?? 0) / $configuredBeds) * 100, 1) . '%';
+                                $subVal = ($sub->form_data['section_a_census']['current_admissions_f'] ?? 0) . ' pts';
+                            } elseif ($dept->slug === 'emergency') {
+                                $heroVal = number_format($sub->form_data['section_a']['total_er_cases'] ?? 0);
+                                $subVal = ($sub->form_data['section_a']['disposition_admitted_ipd'] ?? 0) . ' IPD';
+                            } elseif ($dept->slug === 'laboratory') {
+                                $heroVal = number_format($sub->form_data['section_a_volume']['total_tests'] ?? 0);
+                                $subVal = ($sub->form_data['section_a_volume']['tests_per_patient_ratio'] ?? 0) . 'x ratio';
+                            } else {
+                                $heroVal = number_format($sub->form_data['section_a']['total_footfall'] ?? 0);
+                                $recConsults = $sub->summary_metrics['total_consultations'] ?? collect($sub->form_data['section_b_doctors'] ?? [])->sum(fn ($d): int => (int) ($d['completed'] ?? max(0, ($d['booked'] ?? 0) - ($d['noshow'] ?? 0))));
+                                $subVal = number_format($recConsults) . ' consults';
+                            }
+                        }
+                    @endphp
+                    <div class="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between gap-2 hover:border-brand-primary/50 transition">
+                        <div class="flex items-center justify-between gap-1">
+                            <span class="text-xs font-bold text-slate-900 dark:text-white truncate">{{ $dept->name_en }}</span>
+                            @if($sub)
+                                <span class="w-2 h-2 rounded-full shrink-0 {{ $sub->status === 'approved' ? 'bg-emerald-500' : ($sub->status === 'submitted' ? 'bg-indigo-500' : ($sub->status === 'returned' ? 'bg-rose-500' : 'bg-sky-500')) }}"
+                                      title="{{ ucfirst($sub->status) }}"></span>
+                            @else
+                                <span class="w-2 h-2 rounded-full shrink-0 bg-slate-300 dark:bg-slate-600" title="Missing"></span>
+                            @endif
+                        </div>
+
+                        <div>
+                            <div class="text-lg font-black font-mono text-slate-900 dark:text-white leading-tight">{{ $heroVal }}</div>
+                            <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">{{ $subVal }}</div>
+                        </div>
+
+                        <div class="pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-[10px]">
+                            @if($sub)
+                                <a href="{{ route('reports.show', $sub) }}" class="font-bold text-brand-primary hover:underline">Inspect</a>
+                                <div class="flex items-center gap-1">
+                                    <a href="{{ route('reports.edit', $sub) }}" class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200" title="Edit">
+                                        <i data-lucide="edit-3" class="w-3 h-3"></i>
+                                    </a>
+                                    <a href="{{ route('reports.print', $sub) }}" target="_blank" class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200" title="Print">
+                                        <i data-lucide="printer" class="w-3 h-3"></i>
+                                    </a>
+                                </div>
+                            @else
+                                <span class="text-amber-600 dark:text-amber-400 font-semibold">Pending</span>
+                                <a href="{{ route('reports.create', ['department' => $dept->slug]) }}" class="text-slate-400 hover:text-brand-primary font-bold">+ New</a>
+                            @endif
+                        </div>
+                    </div>
+                @endforeach
             </div>
         </div>
-
-        <!-- KPI 3: Bed Occupancy Rate (BOR) -->
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-400 uppercase tracking-wider" x-text="$store.app.t('kpi_bor', 'Bed Occupancy (BOR)')">
-                    Bed Occupancy (BOR)
-                </span>
-                <div class="w-8 h-8 rounded-lg bg-cyan-50 dark:bg-cyan-950/50 text-cyan-500 flex items-center justify-center">
-                    <i data-lucide="bed" class="w-4 h-4"></i>
-                </div>
-            </div>
-            <div class="my-2">
-                <div class="flex items-baseline space-x-2">
-                    <span class="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                        {{ $metrics['inpatient']['bed_occupancy_rate'] }}%
-                    </span>
-                    <span class="text-xs text-slate-400 font-medium">Cap: {{ $metrics['inpatient']['active_beds'] ?? 60 }} Beds</span>
-                </div>
-                <div class="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
-                    ALOS: {{ $metrics['inpatient']['average_length_of_stay'] }} Days &bull; C-Section: {{ $metrics['inpatient']['c_section_rate_percent'] }}%
-                </div>
-            </div>
-            <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                <span>DAMA Discharges</span>
-                <strong class="text-slate-700 dark:text-slate-300 font-bold font-mono">{{ $metrics['inpatient']['dama_discharges'] ?? 0 }} pts</strong>
-            </div>
-        </div>
-
-        <!-- KPI 4: Emergency Admissions & Yield -->
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-400 uppercase tracking-wider" x-text="$store.app.t('kpi_er_conv', 'ER-to-IPD Conversion')">
-                    Emergency (E.R)
-                </span>
-                <div class="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-500 flex items-center justify-center">
-                    <i data-lucide="siren" class="w-4 h-4"></i>
-                </div>
-            </div>
-            <div class="my-2">
-                <div class="flex items-baseline space-x-2">
-                    <span class="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                        {{ $metrics['emergency']['total_er_cases'] }}
-                    </span>
-                    <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                        {{ $metrics['emergency']['conversion_rate_percent'] }}% Yield
-                    </span>
-                </div>
-                <div class="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
-                    {{ $metrics['emergency']['admitted_to_ipd'] }} Admitted to IPD &bull; Mortality: {{ $metrics['emergency']['true_in_er_mortality_rate'] }}%
-                </div>
-            </div>
-            <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                <span>Brought Dead (DOA)</span>
-                <strong class="text-slate-500 font-bold font-mono">{{ $metrics['emergency']['doa_count'] }} Cases</strong>
-            </div>
-        </div>
-
     </div>
 
-    <!-- Secondary Financial & Diagnostic Health Strip -->
-    <div class="bg-slate-100/80 dark:bg-slate-800/60 rounded-xl p-3 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div class="flex items-center space-x-2 text-slate-600 dark:text-slate-300">
-            <i data-lucide="wallet" class="w-4 h-4 text-emerald-600"></i>
-            <span>Pharmacy Net Debt Exposure:</span>
-            <strong class="font-mono text-slate-900 dark:text-white">${{ number_format($metrics['pharmacy']['net_credit_exposure'], 2) }}</strong>
-            <span class="text-slate-400 text-[11px]">(Taken: ${{ number_format($metrics['pharmacy']['debt_taken'] ?? 0, 2) }} | Paid: ${{ number_format($metrics['pharmacy']['debt_paid'] ?? 0, 2) }})</span>
-        </div>
-
-        <div class="flex items-center space-x-4 text-slate-600 dark:text-slate-300">
-            <div class="flex items-center space-x-1.5">
-                <i data-lucide="flask-conical" class="w-4 h-4 text-purple-500"></i>
-                <span>Lab Diagnostic Intensity:</span>
-                <strong class="font-mono text-purple-600 dark:text-purple-400">{{ $metrics['laboratory']['tests_per_patient_ratio'] }}x Tests/Pt</strong>
-            </div>
-
-            <div class="hidden sm:flex items-center space-x-1.5">
-                <span>B2B Partner Share:</span>
-                <strong class="font-mono text-slate-900 dark:text-white">{{ $metrics['laboratory']['b2b_partner_share_percent'] }}%</strong>
-            </div>
-        </div>
-    </div>
-
-    <!-- 4. Interactive Operational Analytics Trends (Chart.js) -->
-    <div x-show="visibleCharts.volume || visibleCharts.quality" 
+    <!-- 4. Interactive Operational Analytics Trends (Chart.js — Clean Headers) -->
+    <div x-show="visibleCharts.volume || visibleCharts.quality"
          x-transition:enter="transition ease-out duration-200"
          x-transition:enter-start="opacity-0 -translate-y-2"
          x-transition:enter-end="opacity-100 translate-y-0"
          x-transition:leave="transition ease-in duration-150"
          x-transition:leave-start="opacity-100 translate-y-0"
          x-transition:leave-end="opacity-0 -translate-y-2"
-         class="grid gap-5"
+         class="grid gap-4"
          :class="(visibleCharts.volume && visibleCharts.quality) ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'">
-        
+
         <!-- Chart 1: Patient Volume & Admission Velocity -->
-        <div x-show="visibleCharts.volume"
-             x-transition
-             class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-3">
-            <div class="flex items-center justify-between">
-                <div>
-                    <div class="flex items-center gap-2">
-                        <h3 class="text-sm font-bold text-slate-900 dark:text-white">
-                            Service Footfall &amp; Admission Velocity
-                        </h3>
-                        <span class="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
-                            {{ $filterLabel }}
-                        </span>
-                    </div>
-                    <p class="text-xs text-slate-400 mt-0.5">Dual-axis volume tracking: Total Service Users (Reception Registered + Pharmacy Walk-in POS), Emergency triage, and Inpatient admissions</p>
+        <div x-show="visibleCharts.volume" x-transition
+             class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 lg:p-5 shadow-xs space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <h3 class="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        Service Footfall &amp; Admission Velocity
+                    </h3>
+                    <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary shrink-0">
+                        {{ $filterLabel }}
+                    </span>
                 </div>
-                <div class="flex items-center gap-1.5">
-                    <button type="button" 
-                            @click="toggleChart('volume')"
-                            class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                            title="Hide this chart">
-                        <i data-lucide="eye-off" class="w-4 h-4"></i>
-                    </button>
-                    <div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500">
-                        <i data-lucide="trending-up" class="w-4 h-4"></i>
-                    </div>
-                </div>
+                <button type="button" @click="toggleChart('volume')"
+                        class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                        title="Hide this chart">
+                    <i data-lucide="eye-off" class="w-4 h-4"></i>
+                </button>
             </div>
-            
             <div class="relative h-72 w-full">
                 <canvas id="weeklyVolumeChart"></canvas>
             </div>
         </div>
 
         <!-- Chart 2: Bed Occupancy vs Pharmacy Fill Rate -->
-        <div x-show="visibleCharts.quality"
-             x-transition
-             class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-3">
-            <div class="flex items-center justify-between">
-                <div>
-                    <div class="flex items-center gap-2">
-                        <h3 class="text-sm font-bold text-slate-900 dark:text-white">
-                            Bed Occupancy (BOR) vs Pharmacy Fill Rate
-                        </h3>
-                        <span class="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                            {{ $filterLabel }}
-                        </span>
-                    </div>
-                    <p class="text-xs text-slate-400 mt-0.5">Capacity utilization (0-100%) against 85% formulary target</p>
+        <div x-show="visibleCharts.quality" x-transition
+             class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 lg:p-5 shadow-xs space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <h3 class="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        Bed Occupancy (BOR) vs Pharmacy Fill Rate
+                    </h3>
+                    <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
+                        {{ $filterLabel }}
+                    </span>
                 </div>
-                <div class="flex items-center gap-1.5">
-                    <button type="button" 
-                            @click="toggleChart('quality')"
-                            class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                            title="Hide this chart">
-                        <i data-lucide="eye-off" class="w-4 h-4"></i>
-                    </button>
-                    <div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500">
-                        <i data-lucide="activity" class="w-4 h-4"></i>
-                    </div>
-                </div>
+                <button type="button" @click="toggleChart('quality')"
+                        class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                        title="Hide this chart">
+                    <i data-lucide="eye-off" class="w-4 h-4"></i>
+                </button>
             </div>
-            
             <div class="relative h-72 w-full">
                 <canvas id="qualityTrendsChart"></canvas>
             </div>
         </div>
-
     </div>
 
     <!-- 4.5. Universal Live Lab Tests Clinical Diagnostics & Workload Timeline Chart -->
@@ -1830,1173 +1778,441 @@
          x-transition:leave="transition ease-in duration-150"
          x-transition:leave-start="opacity-100 translate-y-0"
          x-transition:leave-end="opacity-0 -translate-y-2"
-         x-data="labDiagnosticTimelineComponent()" 
-         x-init="initChart()" 
-         class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-4">
-        
-        <!-- Google Finance Style Header: Primary Metric, Change Pill, Timestamp & Follow Action -->
-        <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-            <div>
-                <!-- Large Price/Metric Number + Change Pill -->
-                <div class="flex flex-wrap items-baseline gap-3">
-                    <span class="text-3xl sm:text-4xl font-extrabold font-mono text-slate-900 dark:text-white tracking-tight"
-                          x-text="Number(hoveredValue !== null ? hoveredValue : (ticker.latest_value || ticker.total_volume || 0)).toLocaleString()">
-                    </span>
-                    <span class="text-xs sm:text-sm font-bold text-slate-400 font-mono uppercase">
-                        TESTS
-                    </span>
+         x-data="{ ...labDiagnosticTimelineComponent(), showLabTable: false }"
+         x-init="initChart()"
+         class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 lg:p-5 shadow-xs space-y-3.5">
 
-                    <!-- Percentage Change Pill with Google Finance styling -->
-                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold"
+        <!-- Google Finance Style Header -->
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+            <div>
+                <div class="flex flex-wrap items-baseline gap-2.5">
+                    <span class="text-3xl font-extrabold font-mono text-slate-900 dark:text-white tracking-tight"
+                          x-text="Number(hoveredValue !== null ? hoveredValue : (ticker.latest_value || ticker.total_volume || 0)).toLocaleString()"></span>
+                    <span class="text-xs font-bold text-slate-400 font-mono uppercase">TESTS</span>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold"
                           :class="ticker.change_direction === 'up' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : (ticker.change_direction === 'down' ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400' : 'bg-slate-500/10 text-slate-500 dark:text-slate-400')">
                         <span x-text="ticker.change_direction === 'up' ? '↑' : (ticker.change_direction === 'down' ? '↓' : '—')"></span>
                         <span x-text="ticker.change_percent || '0.0%'"></span>
-                        <span class="font-normal opacity-80" x-text="ticker.change_absolute ? ticker.change_absolute + ' period' : ''"></span>
                     </span>
-                </div>
-
-                <!-- Subtitle: Time, Status & Baseline Notice (Google Finance style) -->
-                <div class="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-medium">
-                    <span x-text="hoveredLabel ? 'Timeline Slot: ' + hoveredLabel : 'Period Cycle: ' + (ticker.period_display || '1D') + ' Summary'"></span>
-                    <span class="text-slate-300 dark:text-slate-700">&bull;</span>
-                    <span>LMS Clinical Diagnostics</span>
-                    <span class="text-slate-300 dark:text-slate-700">&bull;</span>
-                    <span>Baseline Average: <strong class="text-slate-700 dark:text-slate-300 font-mono" x-text="Number(ticker.baseline_value || ticker.average_volume || 0).toLocaleString() + ' tests'"></strong></span>
+                    <span class="text-xs text-slate-400 font-medium"
+                          x-text="(hoveredLabel ? hoveredLabel : (ticker.period_display || '1D')) + ' · Avg ' + Number(ticker.baseline_value || ticker.average_volume || 0).toLocaleString()"></span>
                 </div>
             </div>
 
-            <!-- Right: Action Buttons (Like Google Finance + Follow) -->
-            <div class="flex items-center gap-2.5 self-start">
+            <div class="flex flex-wrap items-center gap-2">
                 <button type="button"
                         @click="setMetric(metric === 'total' ? 'multi' : 'total')"
-                        class="px-4 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-                    <i data-lucide="plus" class="w-3.5 h-3.5" x-show="metric === 'total'"></i>
-                    <i data-lucide="layers" class="w-3.5 h-3.5" x-show="metric === 'multi'"></i>
-                    <span x-text="metric === 'total' ? '+ Multi-Test Breakdown' : 'Aggregate Curve'"></span>
+                        class="px-3.5 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer">
+                    <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+                    <span x-text="metric === 'total' ? 'Compare Tests' : 'Aggregate Curve'"></span>
                 </button>
 
-                <!-- Specialty Filter Dropdown -->
                 <select x-model="selectedLabType"
                         @change="onLabTypeChange()"
-                        class="px-3 py-1.5 text-xs rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold focus:outline-hidden">
+                        class="px-3 py-1.5 text-xs rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold focus:outline-hidden">
                     <option value="all">All Specialties (13)</option>
                     @foreach($labTypesMeta as $code => $meta)
                         <option value="{{ $code }}">{{ $meta['label'] ?? ($meta['short'] ?? ucfirst($code)) }}</option>
                     @endforeach
                 </select>
 
-                <button type="button" 
-                        @click="toggleChart('lab')"
-                        class="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition shrink-0 cursor-pointer"
+                <button type="button" @click="toggleChart('lab')"
+                        class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                         title="Hide Laboratory Diagnostics Chart">
                     <i data-lucide="eye-off" class="w-4 h-4"></i>
                 </button>
             </div>
         </div>
 
-        <!-- Google Finance Timeframe Tab Bar: 1D | 5D | 1M | 6M | YTD | 1Y | 5Y | Max -->
-        <div class="flex items-center gap-1 sm:gap-2 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold overflow-x-auto py-1">
-            <button type="button"
-                    @click="setPeriod('1d')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="(period === '1d' || period === 'day') ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                1D
-            </button>
-            <span class="text-slate-200 dark:text-slate-700 select-none">|</span>
+        <!-- Timeframe Tabs + Test Multi-Select Controls in One Clean Bar -->
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 text-xs">
+            <!-- Google Finance Timeframe Tabs -->
+            <div class="flex items-center gap-1 border-b lg:border-b-0 border-slate-200 dark:border-slate-800 font-semibold overflow-x-auto pb-1 lg:pb-0">
+                <button type="button" @click="setPeriod('1d')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="(period === '1d' || period === 'day') ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">1D</button>
+                <button type="button" @click="setPeriod('5d')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="period === '5d' ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">5D</button>
+                <button type="button" @click="setPeriod('1m')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="(period === '1m' || period === 'month') ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">1M</button>
+                <button type="button" @click="setPeriod('6m')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="period === '6m' ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">6M</button>
+                <button type="button" @click="setPeriod('ytd')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="period === 'ytd' ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">YTD</button>
+                <button type="button" @click="setPeriod('1y')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="(period === '1y' || period === 'year') ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">1Y</button>
+                <button type="button" @click="setPeriod('5y')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="(period === '5y' || period === '5_years') ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">5Y</button>
+                <button type="button" @click="setPeriod('max')" class="px-2.5 py-1 rounded-lg transition cursor-pointer" :class="period === 'max' ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'">Max</button>
+            </div>
 
-            <button type="button"
-                    @click="setPeriod('5d')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="period === '5d' ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                5D
-            </button>
-            <span class="text-slate-200 dark:text-slate-700 select-none">|</span>
-
-            <button type="button"
-                    @click="setPeriod('1m')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="(period === '1m' || period === 'month') ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                1M
-            </button>
-            <span class="text-slate-200 dark:text-slate-700 select-none">|</span>
-
-            <button type="button"
-                    @click="setPeriod('6m')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="period === '6m' ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                6M
-            </button>
-            <span class="text-slate-200 dark:text-slate-700 select-none">|</span>
-
-            <button type="button"
-                    @click="setPeriod('ytd')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="period === 'ytd' ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                YTD
-            </button>
-            <span class="text-slate-200 dark:text-slate-700 select-none">|</span>
-
-            <button type="button"
-                    @click="setPeriod('1y')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="(period === '1y' || period === 'year') ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                1Y
-            </button>
-            <span class="text-slate-200 dark:text-slate-700 select-none">|</span>
-
-            <button type="button"
-                    @click="setPeriod('5y')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="(period === '5y' || period === '5_years') ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                5Y
-            </button>
-            <span class="text-slate-200 dark:text-slate-700 select-none">|</span>
-
-            <button type="button"
-                    @click="setPeriod('max')"
-                    class="px-3 py-1.5 transition border-b-2"
-                    :class="period === 'max' ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'">
-                Max
-            </button>
-        </div>
-
-        <!-- Professional Clinical Test Dropdown Multi-Select Menu with Top "Select All" Option -->
-        <div class="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                
-                <!-- The Dropdown Select Menu Component -->
+            <!-- Test Picker & Presets -->
+            <div class="flex flex-wrap items-center gap-2">
                 <div class="relative" x-data="{ openDropdown: false }" @keydown.escape.window="openDropdown = false">
-                    <!-- Dropdown Trigger Button -->
-                    <button type="button" 
+                    <button type="button"
                             @click="openDropdown = !openDropdown"
-                            class="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 flex items-center justify-between gap-3 shadow-xs hover:border-brand-primary transition min-w-[280px] sm:min-w-[340px]">
-                        <div class="flex items-center gap-2 truncate text-left">
-                            <i data-lucide="flask-conical" class="w-4 h-4 text-brand-primary shrink-0"></i>
-                            <span class="truncate font-bold" x-text="dropdownButtonText"></span>
+                            class="px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2.5 hover:border-brand-primary transition min-w-[240px] cursor-pointer">
+                        <div class="flex items-center gap-1.5 truncate">
+                            <i data-lucide="flask-conical" class="w-3.5 h-3.5 text-brand-primary shrink-0"></i>
+                            <span class="truncate" x-text="dropdownButtonText"></span>
                         </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                            <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full"
-                                  :class="isAllSelected ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 'bg-brand-primary/10 text-brand-primary border border-brand-primary/20'"
-                                  x-text="selectedTests.length + ' / ' + catalog.length"></span>
-                            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 transition transform duration-150" :class="openDropdown ? 'rotate-180 text-brand-primary' : ''"></i>
-                        </div>
+                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary shrink-0" x-text="selectedTests.length + '/' + catalog.length"></span>
                     </button>
 
-                    <!-- Dropdown Select Menu Panel -->
-                    <div x-show="openDropdown"
-                         x-cloak
-                         @click.outside="openDropdown = false"
-                         x-transition:enter="transition ease-out duration-150"
-                         x-transition:enter-start="opacity-0 translate-y-1 scale-95"
-                         x-transition:enter-end="opacity-100 translate-y-0 scale-100"
-                         x-transition:leave="transition ease-in duration-100"
-                         x-transition:leave-start="opacity-100 translate-y-0 scale-100"
-                         x-transition:leave-end="opacity-0 translate-y-1 scale-95"
-                         class="absolute left-0 mt-2 w-full sm:w-[460px] md:w-[500px] z-50 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
-                        
-                        <!-- Search & Specialty Filter Inside Dropdown -->
-                        <div class="space-y-2">
-                            <div class="relative">
-                                <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-                                <input type="text"
-                                       x-model="testSearchQuery"
-                                       placeholder="Search 135 clinical tests (e.g. CBC, Glucose, TSH, Ferritin)..."
-                                       class="w-full text-xs pl-9 pr-8 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-brand-primary">
-                                <button type="button" x-show="testSearchQuery" @click="testSearchQuery = ''" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs">✕</button>
-                            </div>
-
-                            <div class="flex items-center justify-between text-xs pt-0.5">
-                                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono">Specialty:</span>
-                                <select x-model="selectedLabType"
-                                        class="px-2.5 py-1 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold focus:outline-hidden">
-                                    <option value="all">All Specialties (135 tests)</option>
-                                    @foreach($labTypesMeta as $code => $meta)
-                                        <option value="{{ $code }}">{{ $meta['label'] ?? ($meta['short'] ?? ucfirst($code)) }}</option>
-                                    @endforeach
-                                </select>
-                            </div>
+                    <div x-show="openDropdown" x-cloak @click.outside="openDropdown = false"
+                         class="absolute right-0 lg:left-0 mt-2 w-80 sm:w-[440px] z-50 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
+                        <div class="relative">
+                            <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                            <input type="text" x-model="testSearchQuery" placeholder="Search 135 tests..."
+                                   class="w-full text-xs pl-8 pr-7 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-brand-primary">
+                            <button type="button" x-show="testSearchQuery" @click="testSearchQuery = ''" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs">✕</button>
                         </div>
 
-                        <!-- TOP SELECT ALL OPTION BAR -->
-                        <div class="p-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                            <label class="flex items-center gap-2.5 cursor-pointer text-xs font-bold text-slate-900 dark:text-white select-none">
-                                <input type="checkbox"
-                                       :checked="isAllSelected"
-                                       @change="toggleSelectAll()"
-                                       class="w-4 h-4 rounded text-brand-primary focus:ring-brand-primary border-slate-300 dark:border-slate-600 dark:bg-slate-900 cursor-pointer">
-                                <span class="flex items-center gap-1.5">
-                                    <span>Select All Tests</span>
-                                    <span class="text-[11px] font-mono font-bold text-slate-400">(135 Catalog Tests)</span>
-                                </span>
+                        <div class="px-2.5 py-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 flex items-center justify-between text-xs">
+                            <label class="flex items-center gap-2 cursor-pointer font-bold text-slate-900 dark:text-white select-none">
+                                <input type="checkbox" :checked="isAllSelected" @change="toggleSelectAll()" class="w-3.5 h-3.5 rounded text-brand-primary cursor-pointer">
+                                <span>Select All ({{ count($labCatalog) }})</span>
                             </label>
                             <div class="flex items-center gap-2 text-[11px]">
-                                <button type="button" @click="quickPreset('top5')" class="font-bold text-brand-primary hover:underline">
-                                    Top 5
-                                </button>
-                                <span class="text-slate-300 dark:text-slate-700">•</span>
-                                <button type="button" @click="clearAllTests()" class="font-bold text-rose-500 hover:underline">
-                                    Clear All
-                                </button>
+                                <button type="button" @click="quickPreset('top5')" class="font-bold text-brand-primary hover:underline cursor-pointer">Top 5</button>
+                                <button type="button" @click="clearAllTests()" class="font-bold text-rose-500 hover:underline cursor-pointer">Clear</button>
                             </div>
                         </div>
 
-                        <!-- Scrollable List of Tests with Checkboxes -->
-                        <div class="max-h-60 overflow-y-auto pr-1 border border-slate-100 dark:border-slate-800/80 rounded-xl p-1 bg-white dark:bg-slate-900/60 divide-y divide-slate-100 dark:divide-slate-800/40">
+                        <div class="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl p-1">
                             <template x-for="item in filteredCatalog" :key="item.test_name">
-                                <label class="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition cursor-pointer select-none text-xs">
-                                    <div class="flex items-center gap-2.5 min-w-0 pr-2">
-                                        <input type="checkbox"
-                                               :checked="selectedTests.includes(item.test_name)"
-                                               @change="toggleTest(item.test_name)"
-                                               class="w-3.5 h-3.5 rounded text-brand-primary focus:ring-brand-primary border-slate-300 dark:border-slate-600 dark:bg-slate-900 cursor-pointer shrink-0">
-                                        <span class="font-bold text-slate-800 dark:text-slate-200 truncate" x-text="item.test_name"></span>
+                                <label class="flex items-center justify-between p-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer select-none text-xs">
+                                    <div class="flex items-center gap-2 min-w-0 pr-2">
+                                        <input type="checkbox" :checked="selectedTests.includes(item.test_name)" @change="toggleTest(item.test_name)" class="w-3.5 h-3.5 rounded text-brand-primary shrink-0 cursor-pointer">
+                                        <span class="font-semibold text-slate-800 dark:text-slate-200 truncate" x-text="item.test_name"></span>
                                     </div>
-                                    <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded font-semibold shrink-0"
+                                    <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0"
                                           :style="'background-color: ' + (labTypes[item.lab_type]?.color || '#64748B') + '15; color: ' + (labTypes[item.lab_type]?.color || '#64748B')"
                                           x-text="item.lab_type_name || item.lab_type"></span>
                                 </label>
                             </template>
-                            <div x-show="filteredCatalog.length === 0" class="p-4 text-center text-xs text-slate-400">
-                                No clinical tests match your search filter.
-                            </div>
                         </div>
 
-                        <!-- Dropdown Footer -->
-                        <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                            <span class="text-slate-500 font-medium">
-                                <strong class="text-slate-900 dark:text-white" x-text="selectedTests.length"></strong> of <span x-text="catalog.length"></span> tests selected
-                            </span>
-                            <button type="button" 
-                                    @click="openDropdown = false; fetchData();"
-                                    class="px-4 py-1.5 rounded-xl text-xs font-bold bg-brand-primary text-white hover:bg-slate-900 dark:hover:bg-white dark:hover:text-slate-900 transition shadow-xs">
-                                Apply &amp; Update Chart
-                            </button>
+                        <div class="flex justify-end pt-1">
+                            <button type="button" @click="openDropdown = false; fetchData();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-brand-primary text-white cursor-pointer">Apply</button>
                         </div>
                     </div>
                 </div>
 
-                <!-- Quick Presets Pills (Desktop convenience) -->
-                <div class="flex flex-wrap items-center gap-1.5 self-center">
-                    <span class="text-[10px] font-bold text-slate-400 font-mono uppercase hidden sm:inline">Presets:</span>
-                    <button type="button" @click="quickPreset('top5')" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold transition text-[11px]">
-                        Top 5 Volume
-                    </button>
-                    <button type="button" @click="quickPreset('haematology')" class="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold transition text-[11px]">
-                        Hematology
-                    </button>
-                    <button type="button" @click="quickPreset('biochemistry')" class="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold transition text-[11px]">
-                        Biochemistry
-                    </button>
-                    <button type="button" @click="quickPreset('serology')" class="px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-semibold transition text-[11px]">
-                        Serology
-                    </button>
-                    <button type="button" @click="quickPreset('hormones')" class="px-2 py-1 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-semibold transition text-[11px]">
-                        Endocrinology
-                    </button>
+                <!-- Compact Presets -->
+                <div class="hidden sm:flex items-center gap-1">
+                    <button type="button" @click="quickPreset('top5')" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-[11px] cursor-pointer">Top 5</button>
+                    <button type="button" @click="quickPreset('haematology')" class="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold text-[11px] cursor-pointer">Hematology</button>
+                    <button type="button" @click="quickPreset('biochemistry')" class="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold text-[11px] cursor-pointer">Biochem</button>
+                    <button type="button" @click="quickPreset('serology')" class="px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-semibold text-[11px] cursor-pointer">Serology</button>
+                    <button type="button" @click="quickPreset('hormones')" class="px-2 py-1 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-semibold text-[11px] cursor-pointer">Hormones</button>
                 </div>
-            </div>
-
-            <!-- Active Selected Tests Chips / Badges Strip -->
-            <div class="flex flex-wrap items-center gap-1.5 pt-1">
-                <template x-if="isAllSelected">
-                    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
-                        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <span>All 135 LMS Catalog Diagnostic Tests Active</span>
-                        <button type="button" @click="clearAllTests()" class="text-xs hover:text-rose-600 underline ml-1 cursor-pointer">
-                            (Deselect All)
-                        </button>
-                    </div>
-                </template>
-
-                <template x-if="!isAllSelected && selectedTests.length > 0">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <template x-for="tName in selectedTests.slice(0, 10)" :key="tName">
-                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200">
-                                <span class="w-2 h-2 rounded-full" :style="'background-color:' + getTestColor(tName)"></span>
-                                <span x-text="tName"></span>
-                                <button type="button" @click="removeTest(tName)" class="text-slate-400 hover:text-rose-500 ml-0.5" title="Remove Test">
-                                    &times;
-                                </button>
-                            </span>
-                        </template>
-                        <template x-if="selectedTests.length > 10">
-                            <span class="text-xs font-semibold text-slate-500 dark:text-slate-400 px-1.5">
-                                +<span x-text="selectedTests.length - 10"></span> more tests active
-                            </span>
-                        </template>
-                        <button type="button" @click="clearAllTests()" class="text-[11px] font-semibold text-rose-500 hover:underline px-1">
-                            Clear
-                        </button>
-                    </div>
-                </template>
             </div>
         </div>
 
-        <!-- Live Chart Canvas with Diagnostic Workload View -->
-        <div class="relative h-80 sm:h-96 w-full pt-2">
-            <!-- Loading Indicator -->
-            <div x-show="loading"
-                 x-cloak
-                 class="absolute inset-0 bg-white/60 dark:bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-10 rounded-xl">
+        <!-- Live Chart Canvas -->
+        <div class="relative h-80 w-full">
+            <div x-show="loading" x-cloak class="absolute inset-0 bg-white/60 dark:bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-10 rounded-xl">
                 <div class="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-lg">
                     <i data-lucide="loader-2" class="w-4 h-4 animate-spin text-emerald-400"></i>
-                    <span>Loading Diagnostic Timeline Data...</span>
+                    <span>Updating Chart...</span>
                 </div>
             </div>
-
             <canvas id="liveLabDiagnosticChart"></canvas>
         </div>
 
-        <!-- Diagnostic Workload Summary Breakdown Table -->
+        <!-- Collapsible Breakdown Table Toggle -->
         <template x-if="summaryList && summaryList.length > 0">
-            <div class="pt-3 border-t border-slate-100 dark:border-slate-800 overflow-x-auto">
-                <table class="w-full text-xs text-left">
-                    <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-bold uppercase text-[10px]">
-                        <tr>
-                            <th class="p-2">Clinical Test Parameter</th>
-                            <th class="p-2">Diagnostic Specialty / Division</th>
-                            <th class="p-2 text-right">Period Test Count</th>
-                            <th class="p-2 text-right">Peak Interval Count</th>
-                            <th class="p-2 text-right">Workload Share (%)</th>
-                            <th class="p-2 text-center">Clinical Demand Trend</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
-                        <template x-for="item in summaryList" :key="item.test_name">
-                            <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
-                                <td class="p-2">
-                                    <div class="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <div class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <template x-for="tName in selectedTests.slice(0, 6)" :key="tName">
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                                <span class="w-1.5 h-1.5 rounded-full" :style="'background-color:' + getTestColor(tName)"></span>
+                                <span x-text="tName"></span>
+                                <button type="button" @click="removeTest(tName)" class="text-slate-400 hover:text-rose-500 cursor-pointer">&times;</button>
+                            </span>
+                        </template>
+                        <template x-if="selectedTests.length > 6">
+                            <span class="text-[11px] text-slate-400 font-mono">+<span x-text="selectedTests.length - 6"></span></span>
+                        </template>
+                    </div>
+                    <button type="button" @click="showLabTable = !showLabTable"
+                            class="text-[11px] font-bold text-brand-primary hover:underline cursor-pointer shrink-0">
+                        <span x-text="showLabTable ? 'Hide Breakdown' : 'Breakdown (' + summaryList.length + ')'"></span>
+                    </button>
+                </div>
+
+                <div x-show="showLabTable" x-cloak x-transition class="overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-bold uppercase text-[10px]">
+                            <tr>
+                                <th class="p-2">Test</th>
+                                <th class="p-2">Specialty</th>
+                                <th class="p-2 text-right">Total</th>
+                                <th class="p-2 text-right">Peak</th>
+                                <th class="p-2 text-right">Share</th>
+                                <th class="p-2 text-center">Trend</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
+                            <template x-for="item in summaryList" :key="item.test_name">
+                                <tr class="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                                    <td class="p-2 font-bold text-slate-900 dark:text-white flex items-center gap-2">
                                         <span class="w-2 h-2 rounded-full" :style="'background-color:' + getTestColor(item.test_name)"></span>
                                         <span x-text="item.test_name"></span>
-                                    </div>
-                                </td>
-                                <td class="p-2">
-                                    <span class="text-[10px] font-mono uppercase text-slate-500" x-text="item.lab_type"></span>
-                                </td>
-                                <td class="p-2 text-right font-mono font-bold text-slate-900 dark:text-white" x-text="Number(item.total_period_volume || 0).toLocaleString()"></td>
-                                <td class="p-2 text-right font-mono text-slate-600 dark:text-slate-400" x-text="Number(item.peak_interval_volume || 0).toLocaleString()"></td>
-                                <td class="p-2 text-right font-mono text-slate-500" x-text="(item.workload_share || item.market_share || 0) + '%'"></td>
-                                <td class="p-2 text-center">
-                                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold"
-                                          :class="item.trend_direction === 'up' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'">
-                                        <span x-text="item.trend_direction === 'up' ? '▲ Increasing' : '● Stable'"></span>
-                                    </span>
-                                </td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
+                                    </td>
+                                    <td class="p-2 text-[10px] font-mono uppercase text-slate-500" x-text="item.lab_type"></td>
+                                    <td class="p-2 text-right font-mono font-bold text-slate-900 dark:text-white" x-text="Number(item.total_period_volume || 0).toLocaleString()"></td>
+                                    <td class="p-2 text-right font-mono text-slate-500" x-text="Number(item.peak_interval_volume || 0).toLocaleString()"></td>
+                                    <td class="p-2 text-right font-mono text-slate-500" x-text="(item.workload_share || item.market_share || 0) + '%'"></td>
+                                    <td class="p-2 text-center">
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold" :class="item.trend_direction === 'up' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'" x-text="item.trend_direction === 'up' ? '▲ Up' : '● Flat'"></span>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </template>
     </div>
 
-    <!-- 4.6. All Charts Hidden Status Banner (Quick Restore) -->
-    <div x-show="visibleCount === 0" 
-         x-cloak 
-         x-transition:enter="transition ease-out duration-200"
-         x-transition:enter-start="opacity-0 -translate-y-2"
-         x-transition:enter-end="opacity-100 translate-y-0"
-         class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-3 shadow-xs">
-        <div class="w-12 h-12 mx-auto rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center">
-            <i data-lucide="eye-off" class="w-6 h-6 text-slate-400"></i>
+    <!-- 4.6. All Charts Hidden Banner -->
+    <div x-show="visibleCount === 0" x-cloak
+         class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-5 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 text-xs">
+            <i data-lucide="eye-off" class="w-5 h-5 text-slate-400"></i>
+            <span class="font-bold text-slate-700 dark:text-slate-200">All analytics charts are hidden.</span>
         </div>
-        <div>
-            <h4 class="text-sm font-bold text-slate-900 dark:text-white">All Analytics Charts Are Currently Hidden</h4>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-                You customized your executive view to hide graphical charts. Use the <strong class="text-slate-700 dark:text-slate-300">Charts View</strong> dropdown in the top bar to toggle individual visual trends, or restore all charts below.
-            </p>
+        <button type="button" @click="showAllCharts()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-brand-primary text-white cursor-pointer">Restore Charts (3)</button>
+    </div>
+
+    <!-- 5. Compact Executive Briefing Bar (Replaces verbose 630-line dark wall; opens full Drawer on click) -->
+    <div class="bg-slate-900 dark:bg-slate-950 text-white rounded-2xl border border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                <i data-lucide="sparkles" class="w-4 h-4 text-blue-300"></i>
+            </div>
+            <div class="min-w-0">
+                <div class="text-xs font-bold truncate">{{ $officialInsight->title ?? ($dynamicExecutiveSummary['title'] ?? 'Executive Daily Brief') }}</div>
+                <div class="text-[11px] text-slate-400 truncate">
+                    {{ count($smartAlerts) }} risk flag{{ count($smartAlerts) === 1 ? '' : 's' }} &bull; {{ count($activeFindings) }} finding{{ count($activeFindings) === 1 ? '' : 's' }} &bull; {{ $auditResult['passed_count'] ?? 0 }}/{{ $auditResult['total_checks'] ?? 4 }} audit checks passed
+                </div>
+            </div>
         </div>
-        <div class="flex items-center justify-center gap-2 pt-1">
-            <button type="button" @click="showAllCharts()" class="px-4 py-2 rounded-xl text-xs font-bold bg-brand-primary text-white hover:bg-slate-900 transition shadow-xs cursor-pointer flex items-center gap-1.5">
-                <i data-lucide="eye" class="w-4 h-4"></i>
-                <span>Restore All Charts (3)</span>
+
+        <div class="flex items-center gap-2 shrink-0">
+            <button type="button"
+                    @click="copyLeadershipBrief()"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer"
+                    :class="copiedBrief ? 'bg-emerald-500 text-white' : 'bg-white/10 hover:bg-white/20 text-slate-200'">
+                <i :data-lucide="copiedBrief ? 'check' : 'copy'" class="w-3.5 h-3.5"></i>
+                <span x-text="copiedBrief ? 'Copied' : 'Copy Brief'">Copy Brief</span>
+            </button>
+            <button type="button"
+                    @click="openBriefingModal = true; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-brand-primary text-white hover:opacity-90 transition cursor-pointer">
+                <span>Open Briefing</span>
+                <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
             </button>
         </div>
     </div>
 
-    <!-- 5. Department Operational Stations (All 5 Stations) -->
-    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-            <div>
-                <h3 class="text-base font-black text-slate-900 dark:text-white tracking-tight"
-                    x-text="$store.app.t('dept_command_title', 'Department Operational Stations')">
-                    Department Operational Stations
-                </h3>
-                <p class="text-xs text-slate-500 dark:text-slate-400">
-                    Operational reporting compliance, shift leads, and daily sheets for: <strong class="font-mono text-slate-700 dark:text-slate-300">{{ $targetAuditDate }}</strong>
-                </p>
-            </div>
-            <span class="text-xs font-mono font-bold text-slate-400">
-                Deadline: {{ $hospital->submission_deadline ?? '08:30' }} AM
-            </span>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-            @foreach($departments as $dept)
-                @php 
-                    $sub = $dailySubmissions->get($dept->slug); 
-                @endphp
-                <div class="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3 flex flex-col justify-between hover:border-brand-primary/40 transition">
+    <!-- Executive Briefing Modal (Matrix, Department Cards, Alerts & Memo on Demand) -->
+    <div x-show="openBriefingModal" x-cloak @keydown.escape.window="openBriefingModal = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+        <div @click.away="openBriefingModal = false"
+             class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+            <!-- Modal Header -->
+            <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <i data-lucide="sparkles" class="w-4.5 h-4.5 text-brand-primary"></i>
                     <div>
-                        <div class="flex items-center justify-between">
-                            <span class="text-xs font-mono font-bold text-slate-400">{{ $dept->form_code }}</span>
-                            @if($sub)
-                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border {{ $sub->status_badge_class }}">
-                                    {{ ucfirst($sub->status) }}
-                                </span>
-                            @else
-                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-500">
-                                    Missing
-                                </span>
-                            @endif
-                        </div>
-                        <h4 class="text-sm font-bold text-slate-900 dark:text-white mt-1.5">
-                            {{ $dept->name_en }}
-                        </h4>
-                        <p class="text-[11px] text-slate-500 font-medium truncate">
-                            {{ $dept->name_so }}
-                        </p>
-                        
-                        <div class="mt-2 text-xs text-slate-600 dark:text-slate-400">
-                            <span class="text-slate-400">Duty Lead:</span>
-                            <strong class="font-medium text-slate-800 dark:text-slate-200 ml-1">
-                                {{ $sub->lead_staff_name ?? 'Pending Assignment' }}
-                            </strong>
-                        </div>
-
-                        <!-- Department Operational Metrics Grid (Detailed View for Admin) -->
-                        @if($sub)
-                            <div class="mt-2.5 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 space-y-1.5 text-xs">
-                                @if($dept->slug === 'pharmacy')
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Fill Rate:</span>
-                                        <strong class="font-mono text-emerald-600 dark:text-emerald-400">{{ $sub->summary_metrics['fill_rate_percent'] ?? 0 }}%</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Served Rx:</span>
-                                        <strong class="font-mono text-slate-900 dark:text-white">{{ number_format($sub->form_data['section_a']['total_served_rx'] ?? 0) }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Stockouts:</span>
-                                        <strong class="font-mono text-rose-500">{{ $sub->form_data['section_c_root_causes']['stockout'] ?? 0 }} pts</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Net Exposure:</span>
-                                        <strong class="font-mono text-cyan-600 dark:text-cyan-400">${{ number_format($sub->form_data['section_d_financials']['net_credit_exposure'] ?? 0, 2) }}</strong>
-                                    </div>
-                                @elseif($dept->slug === 'inpatient')
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Bed Census:</span>
-                                        <strong class="font-mono text-cyan-600 dark:text-cyan-400">{{ $sub->form_data['section_a_census']['current_admissions_f'] ?? 0 }} pts</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>BOR:</span>
-                                        <strong class="font-mono text-slate-900 dark:text-white">{{ round((($sub->form_data['section_a_census']['current_admissions_f'] ?? 0) / 60) * 100, 1) }}%</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Discharges:</span>
-                                        <strong class="font-mono text-amber-600">{{ $sub->form_data['section_a_census']['total_discharged_c'] ?? 0 }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Deliveries:</span>
-                                        <strong class="font-mono text-purple-600">{{ ($sub->form_data['section_c_maternity']['nvd_normal_delivery'] ?? 0) + ($sub->form_data['section_c_maternity']['c_section_delivery'] ?? 0) }}</strong>
-                                    </div>
-                                @elseif($dept->slug === 'emergency')
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>ER Cases:</span>
-                                        <strong class="font-mono text-amber-600 dark:text-amber-400">{{ $sub->form_data['section_a']['total_er_cases'] ?? 0 }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Admitted IPD:</span>
-                                        <strong class="font-mono text-cyan-600 dark:text-cyan-400">{{ $sub->form_data['section_a']['disposition_admitted_ipd'] ?? 0 }} ({{ round((($sub->form_data['section_a']['disposition_admitted_ipd'] ?? 0) / max(1, $sub->form_data['section_a']['total_er_cases'] ?? 1)) * 100) }}%)</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Procedures:</span>
-                                        <strong class="font-mono text-slate-900 dark:text-white">{{ $sub->form_data['section_c_procedures']['total_procedures'] ?? 0 }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Mortality / DOA:</span>
-                                        <strong class="font-mono text-rose-500">{{ ($sub->form_data['section_e_mortality']['died_in_er_count'] ?? 0) + ($sub->form_data['section_e_mortality']['doa_count'] ?? 0) }}</strong>
-                                    </div>
-                                @elseif($dept->slug === 'laboratory')
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Total Tests:</span>
-                                        <strong class="font-mono text-purple-600 dark:text-purple-400">{{ number_format($sub->form_data['section_a_volume']['total_tests'] ?? 0) }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Patients:</span>
-                                        <strong class="font-mono text-slate-900 dark:text-white">{{ number_format($sub->form_data['section_a_volume']['total_patients'] ?? 0) }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Intensity:</span>
-                                        <strong class="font-mono text-slate-800 dark:text-slate-200">{{ $sub->form_data['section_a_volume']['tests_per_patient_ratio'] ?? 0 }}x</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>QC Calibrated:</span>
-                                        <strong class="font-mono text-emerald-600">{{ count($sub->form_data['section_f_quality_control']['calibrations'] ?? []) }} tests</strong>
-                                    </div>
-                                @elseif($dept->slug === 'reception')
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Footfall:</span>
-                                        <strong class="font-mono text-indigo-600 dark:text-indigo-400">{{ number_format($sub->form_data['section_a']['total_footfall'] ?? 0) }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Consultations:</span>
-                                        <strong class="font-mono text-slate-900 dark:text-white">{{ number_format($sub->form_data['section_a']['total_consultations'] ?? 0) }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>New OPD:</span>
-                                        <strong class="font-mono text-slate-800 dark:text-slate-200">{{ number_format($sub->form_data['section_a']['new_opd_registrations'] ?? 0) }}</strong>
-                                    </div>
-                                    <div class="flex justify-between text-slate-600 dark:text-slate-300">
-                                        <span>Direct Walk-ins:</span>
-                                        <strong class="font-mono text-slate-500">{{ number_format($sub->form_data['section_a']['direct_lab_pharmacy_walkins'] ?? 0) }}</strong>
-                                    </div>
-                                @endif
-                            </div>
-                        @else
-                            <div class="mt-2.5 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 text-[11px] text-slate-400 italic">
-                                Awaiting shift report submission for {{ $targetAuditDate }}
-                            </div>
-                        @endif
-                    </div>
-
-                    <!-- Department Actions -->
-                    <div class="pt-2.5 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-xs">
-                        @if($sub)
-                            <a href="{{ route('reports.show', $sub) }}" class="font-bold text-brand-primary hover:underline flex items-center space-x-1">
-                                <span>Inspect Sheet</span>
-                                <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
-                            </a>
-                            <div class="flex items-center space-x-1.5">
-                                <a href="{{ route('reports.edit', $sub) }}" class="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 p-1" title="Edit Form">
-                                    <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-                                </a>
-                                <a href="{{ route('reports.print', $sub) }}" target="_blank" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1" title="A4 Print">
-                                    <i data-lucide="printer" class="w-3.5 h-3.5"></i>
-                                </a>
-                            </div>
-                        @else
-                            <div class="flex items-center space-x-1.5 text-amber-600 dark:text-amber-400 font-semibold text-xs">
-                                <i data-lucide="clock" class="w-3.5 h-3.5"></i>
-                                <span>Awaiting Submission</span>
-                            </div>
-                        @endif
+                        <h3 class="text-sm font-bold text-slate-900 dark:text-white">{{ $officialInsight->title ?? ($dynamicExecutiveSummary['title'] ?? 'Executive Briefing') }}</h3>
+                        <p class="text-[11px] text-slate-400">{{ $startDate }} → {{ $endDate }}</p>
                     </div>
                 </div>
-            @endforeach
-        </div>
-    </div>
-
-    <!-- 6. Executive Daily Brief & Clinical Operations Summary (Interactive, Multi-Color & Multi-View) -->
-    <div x-data="{
-        viewMode: 'cards', // 'cards' | 'matrix' | 'memo'
-        activeDept: 'all',  // 'all' | 'pharmacy' | 'emergency' | 'inpatient' | 'laboratory' | 'reception' | 'alerts'
-        copied: false,
-        copyLeadershipBrief() {
-            const el = document.getElementById('leadershipBriefExportText');
-            const text = el ? el.innerText.trim() : '';
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text).then(() => {
-                    this.copied = true;
-                    setTimeout(() => this.copied = false, 3000);
-                });
-            }
-        }
-    }" class="bg-gradient-to-br from-slate-900 via-slate-850 to-[#0e3b5d] text-white p-5 lg:p-6 rounded-3xl shadow-xl space-y-6 border border-slate-700/60">
-        
-        <!-- Header with Title, Mode Switcher & Copy Brief -->
-        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 border-b border-slate-700/80 pb-4">
-            <div class="flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-2xl bg-white/10 backdrop-blur-md flex items-center justify-center shadow-inner">
-                    <i data-lucide="sparkles" class="w-5 h-5 text-blue-300"></i>
-                </div>
-                <div>
-                    <h3 class="text-base lg:text-lg font-bold tracking-tight text-white">
-                        {{ $officialInsight->title ?? ($dynamicExecutiveSummary['title'] ?? 'Hospital Performance & Clinical Operations Summary') }}
-                    </h3>
-                    <p class="text-xs text-slate-300">
-                        {{ $officialInsight ? 'Official Boardroom Synthesis (AI Validated)' : 'Real-Time Operational Intelligence Synthesis' }} &bull; Period: {{ $startDate }} to {{ $endDate }}
-                    </p>
-                </div>
-            </div>
-
-            <!-- Action Controls: Mode Switcher & Action Buttons -->
-            <div class="flex flex-wrap items-center gap-2">
-                
-                <!-- View Mode Segmented Switcher -->
-                <div class="inline-flex items-center p-1 rounded-xl bg-slate-800/80 border border-slate-700/80 text-xs font-semibold">
-                    <button @click="viewMode = 'cards'; $nextTick(() => window.lucide && lucide.createIcons())" 
-                            :class="viewMode === 'cards' ? 'bg-brand-primary text-white shadow-xs' : 'text-slate-300 hover:text-white'"
-                            class="px-3 py-1 rounded-lg transition cursor-pointer flex items-center space-x-1">
-                        <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
-                        <span>Visual Cards</span>
+                <div class="flex items-center gap-2">
+                    <button type="button" @click="copyLeadershipBrief()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 transition cursor-pointer">
+                        <span x-text="copiedBrief ? 'Copied!' : 'Copy Brief'">Copy Brief</span>
                     </button>
-                    <button @click="viewMode = 'matrix'; $nextTick(() => window.lucide && lucide.createIcons())" 
-                            :class="viewMode === 'matrix' ? 'bg-brand-primary text-white shadow-xs' : 'text-slate-300 hover:text-white'"
-                            class="px-3 py-1 rounded-lg transition cursor-pointer flex items-center space-x-1">
-                        <i data-lucide="table" class="w-3.5 h-3.5"></i>
-                        <span>Department Matrix</span>
-                    </button>
-                    <button @click="viewMode = 'memo'; $nextTick(() => window.lucide && lucide.createIcons())" 
-                            :class="viewMode === 'memo' ? 'bg-brand-primary text-white shadow-xs' : 'text-slate-300 hover:text-white'"
-                            class="px-3 py-1 rounded-lg transition cursor-pointer flex items-center space-x-1">
-                        <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
-                        <span>Executive Memo</span>
+                    <button type="button" @click="openBriefingModal = false" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer">
+                        <i data-lucide="x" class="w-4 h-4"></i>
                     </button>
                 </div>
-
-                <!-- Copy Brief Button with dynamic feedback -->
-                <button @click="copyLeadershipBrief()" 
-                        class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
-                        :class="copied ? 'bg-emerald-500 text-white' : 'bg-white/10 hover:bg-white/20 text-slate-100 border border-white/15'">
-                    <i :data-lucide="copied ? 'check' : 'copy'" class="w-3.5 h-3.5"></i>
-                    <span x-text="copied ? 'Copied to Clipboard!' : 'Copy Brief'">Copy Brief</span>
-                </button>
-
-                @if(auth()->user() && auth()->user()->isStealthSuperAdmin())
-                    <a href="{{ route('superadmin.deepseek.index', ['date' => $targetAuditDate]) }}" 
-                       class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white transition shadow-xs">
-                        <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
-                        <span>AI Console</span>
-                    </a>
-                @endif
-            </div>
-        </div>
-
-        <!-- Multi-Color Snapshot KPI Progress Pills -->
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            
-            <!-- Pharmacy Pill -->
-            <div class="p-3 rounded-2xl bg-emerald-950/40 border border-emerald-500/30 text-white space-y-1.5">
-                <div class="flex items-center justify-between text-emerald-400 text-[11px] font-bold uppercase tracking-wider">
-                    <span class="flex items-center space-x-1">
-                        <i data-lucide="pill" class="w-3.5 h-3.5"></i>
-                        <span>Pharmacy</span>
-                    </span>
-                    <span class="font-mono text-xs">{{ $metrics['pharmacy']['prescription_fill_rate'] }}%</span>
-                </div>
-                <div class="w-full bg-emerald-950 rounded-full h-1.5 overflow-hidden">
-                    <div class="h-1.5 rounded-full bg-emerald-400" style="width: {{ min(100, $metrics['pharmacy']['prescription_fill_rate']) }}%"></div>
-                </div>
-                <div class="text-[10px] text-emerald-200/80 flex items-center justify-between">
-                    <span>{{ number_format($metrics['pharmacy']['total_served_rx']) }} Served</span>
-                    <span class="{{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'text-emerald-400' : 'text-amber-300 font-bold' }}">
-                        {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'Optimal' : 'Stockout Alert' }}
-                    </span>
-                </div>
             </div>
 
-            <!-- Inpatient Pill -->
-            <div class="p-3 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 text-white space-y-1.5">
-                <div class="flex items-center justify-between text-cyan-400 text-[11px] font-bold uppercase tracking-wider">
-                    <span class="flex items-center space-x-1">
-                        <i data-lucide="bed" class="w-3.5 h-3.5"></i>
-                        <span>Inpatient</span>
-                    </span>
-                    <span class="font-mono text-xs">{{ $metrics['inpatient']['bed_occupancy_rate'] }}% BOR</span>
-                </div>
-                <div class="w-full bg-cyan-950 rounded-full h-1.5 overflow-hidden">
-                    <div class="h-1.5 rounded-full bg-cyan-400" style="width: {{ min(100, $metrics['inpatient']['bed_occupancy_rate']) }}%"></div>
-                </div>
-                <div class="text-[10px] text-cyan-200/80 flex items-center justify-between">
-                    <span>{{ $metrics['inpatient']['active_beds'] }} Operational Beds</span>
-                    <span>ALOS: {{ $metrics['inpatient']['average_length_of_stay'] }}d</span>
-                </div>
+            <!-- Tabs -->
+            <div class="px-5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap gap-1.5 text-xs font-semibold">
+                <button type="button" @click="briefingTab = 'matrix'" :class="briefingTab === 'matrix' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">Department Matrix</button>
+                <button type="button" @click="briefingTab = 'alerts'" :class="briefingTab === 'alerts' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">Alerts &amp; Findings ({{ count($smartAlerts) + count($activeFindings) }})</button>
+                <button type="button" @click="briefingTab = 'directives'" :class="briefingTab === 'directives' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">Department Directives</button>
+                <button type="button" @click="briefingTab = 'memo'" :class="briefingTab === 'memo' ? 'bg-brand-primary text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'" class="px-3 py-1.5 rounded-lg cursor-pointer transition">Executive Memo</button>
             </div>
 
-            <!-- Emergency Pill -->
-            <div class="p-3 rounded-2xl bg-amber-950/40 border border-amber-500/30 text-white space-y-1.5">
-                <div class="flex items-center justify-between text-amber-400 text-[11px] font-bold uppercase tracking-wider">
-                    <span class="flex items-center space-x-1">
-                        <i data-lucide="zap" class="w-3.5 h-3.5"></i>
-                        <span>Emergency</span>
-                    </span>
-                    <span class="font-mono text-xs">{{ $metrics['emergency']['conversion_rate_percent'] }}% Yield</span>
+            <!-- Modal Body -->
+            <div class="p-5 overflow-y-auto text-xs space-y-4">
+                <!-- Matrix Tab -->
+                <div x-show="briefingTab === 'matrix'" class="overflow-x-auto">
+                    <table class="hc-table">
+                        <thead>
+                            <tr>
+                                <th>Department</th>
+                                <th>Throughput</th>
+                                <th>Core KPI</th>
+                                <th>Status</th>
+                                <th>Key Note</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="font-bold">Pharmacy</td>
+                                <td class="font-mono">{{ number_format($metrics['pharmacy']['total_served_rx']) }} Rx</td>
+                                <td class="font-mono font-bold text-emerald-600">{{ $metrics['pharmacy']['prescription_fill_rate'] }}% Fill</td>
+                                <td><span class="hc-badge {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'hc-badge-success' : 'hc-badge-warning' }}">{{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'Optimal' : 'Stockout Alert' }}</span></td>
+                                <td class="text-slate-500">{{ $metrics['pharmacy']['root_causes']['stockout'] ?? 0 }} stockout losses &bull; Net debt ${{ number_format($netCreditExposure, 2) }}</td>
+                            </tr>
+                            <tr>
+                                <td class="font-bold">Emergency (E.R)</td>
+                                <td class="font-mono">{{ number_format($metrics['emergency']['total_er_cases']) }} Cases</td>
+                                <td class="font-mono font-bold text-amber-600">{{ $metrics['emergency']['conversion_rate_percent'] }}% IPD</td>
+                                <td><span class="hc-badge hc-badge-warning">{{ $metrics['emergency']['true_in_er_mortality_rate'] < 2 ? 'Stable' : 'High Mortality' }}</span></td>
+                                <td class="text-slate-500">{{ number_format($metrics['emergency']['admitted_to_ipd']) }} ward transfers &bull; Mortality {{ $metrics['emergency']['true_in_er_mortality_rate'] }}%</td>
+                            </tr>
+                            <tr>
+                                <td class="font-bold">Inpatient (IPD)</td>
+                                <td class="font-mono">{{ $metrics['inpatient']['active_beds'] }} Beds</td>
+                                <td class="font-mono font-bold text-cyan-600">{{ $metrics['inpatient']['bed_occupancy_rate'] }}% BOR</td>
+                                <td><span class="hc-badge {{ $metrics['inpatient']['bed_occupancy_rate'] > 85 ? 'hc-badge-danger' : 'hc-badge-brand' }}">{{ $metrics['inpatient']['bed_occupancy_rate'] > 85 ? 'Surge' : 'Normal' }}</span></td>
+                                <td class="text-slate-500">ALOS {{ $metrics['inpatient']['average_length_of_stay'] }}d &bull; C-Section {{ $metrics['inpatient']['c_section_rate_percent'] }}%</td>
+                            </tr>
+                            <tr>
+                                <td class="font-bold">Laboratory</td>
+                                <td class="font-mono">{{ number_format($metrics['laboratory']['total_tests']) }} Tests</td>
+                                <td class="font-mono font-bold text-purple-600">{{ $metrics['laboratory']['tests_per_patient_ratio'] }}x Ratio</td>
+                                <td><span class="hc-badge hc-badge-purple">Active</span></td>
+                                <td class="text-slate-500">B2B partner share {{ $metrics['laboratory']['b2b_partner_share_percent'] }}%</td>
+                            </tr>
+                            <tr>
+                                <td class="font-bold">Reception (OPD)</td>
+                                <td class="font-mono">{{ number_format($metrics['reception']['total_footfall']) }} Patients</td>
+                                <td class="font-mono font-bold text-indigo-600">{{ $metrics['reception']['doctor_capture_rate'] }}% Capture</td>
+                                <td><span class="hc-badge {{ $metrics['reception']['doctor_capture_rate'] >= 70 ? 'hc-badge-success' : 'hc-badge-warning' }}">{{ $metrics['reception']['doctor_capture_rate'] >= 70 ? 'Optimal' : 'Leakage' }}</span></td>
+                                <td class="text-slate-500">
+                                    {{ number_format($metrics['reception']['new_opd_registrations'] ?? 0) }} New OPD &bull;
+                                    {{ number_format($metrics['reception']['outside_walkins'] ?? 0) }} Outside &bull;
+                                    {{ number_format($metrics['reception']['total_consultations']) }} consults &bull;
+                                    {{ number_format($metrics['reception']['total_refunds'] ?? 0) }} refunds
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
-                <div class="w-full bg-amber-950 rounded-full h-1.5 overflow-hidden">
-                    <div class="h-1.5 rounded-full bg-amber-400" style="width: {{ min(100, $metrics['emergency']['conversion_rate_percent']) }}%"></div>
-                </div>
-                <div class="text-[10px] text-amber-200/80 flex items-center justify-between">
-                    <span>{{ number_format($metrics['emergency']['admitted_to_ipd']) }} IPD Transfers</span>
-                    <span>{{ number_format($metrics['emergency']['total_er_cases']) }} Cases</span>
-                </div>
-            </div>
 
-            <!-- Laboratory Pill -->
-            <div class="p-3 rounded-2xl bg-purple-950/40 border border-purple-500/30 text-white space-y-1.5">
-                <div class="flex items-center justify-between text-purple-400 text-[11px] font-bold uppercase tracking-wider">
-                    <span class="flex items-center space-x-1">
-                        <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i>
-                        <span>Laboratory</span>
-                    </span>
-                    <span class="font-mono text-xs">{{ $metrics['laboratory']['tests_per_patient_ratio'] }}x Ratio</span>
-                </div>
-                <div class="w-full bg-purple-950 rounded-full h-1.5 overflow-hidden">
-                    <div class="h-1.5 rounded-full bg-purple-400" style="width: {{ min(100, ($metrics['laboratory']['tests_per_patient_ratio'] / 4) * 100) }}%"></div>
-                </div>
-                <div class="text-[10px] text-purple-200/80 flex items-center justify-between">
-                    <span>{{ number_format($metrics['laboratory']['total_tests']) }} Tests Done</span>
-                    <span>B2B: {{ $metrics['laboratory']['b2b_partner_share_percent'] }}%</span>
-                </div>
-            </div>
-
-            <!-- Outpatient / Alerts Pill -->
-            <div class="p-3 rounded-2xl bg-rose-950/40 border border-rose-500/30 text-white space-y-1.5 col-span-2 sm:col-span-1">
-                <div class="flex items-center justify-between text-rose-400 text-[11px] font-bold uppercase tracking-wider">
-                    <span class="flex items-center space-x-1">
-                        <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i>
-                        <span>Clinical Risks</span>
-                    </span>
-                    <span class="font-mono text-xs font-bold">{{ count($metrics['smart_alerts']) }} Active</span>
-                </div>
-                <div class="w-full bg-rose-950 rounded-full h-1.5 overflow-hidden">
-                    <div class="h-1.5 rounded-full {{ count($metrics['smart_alerts']) === 0 ? 'bg-emerald-400' : 'bg-rose-400' }}" style="width: {{ count($metrics['smart_alerts']) === 0 ? 100 : min(100, count($metrics['smart_alerts']) * 25) }}%"></div>
-                </div>
-                <div class="text-[10px] text-rose-200/80 flex items-center justify-between">
-                    <span>{{ count($metrics['smart_alerts']) === 0 ? 'No Critical Flags' : count($metrics['smart_alerts']).' Items Need Review' }}</span>
-                    <span>OPD: {{ $metrics['reception']['doctor_capture_rate'] }}%</span>
-                </div>
-            </div>
-
-        </div>
-
-        <!-- ───────────────────────────────────────────────────────────── -->
-        <!-- VIEW 1: Visual Department Intelligence Cards (Interactive)   -->
-        <!-- ───────────────────────────────────────────────────────────── -->
-        <div x-show="viewMode === 'cards'" x-transition class="space-y-4">
-            
-            <!-- Category Filter Pills -->
-            <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-700/60">
-                <button @click="activeDept = 'all'" 
-                        :class="activeDept === 'all' ? 'bg-white text-slate-900 font-bold' : 'bg-white/10 text-slate-300 hover:bg-white/20'"
-                        class="px-3 py-1 rounded-xl text-xs transition cursor-pointer">
-                    ✨ All Intelligence
-                </button>
-                <button @click="activeDept = 'pharmacy'" 
-                        :class="activeDept === 'pharmacy' ? 'bg-emerald-500 text-white font-bold' : 'bg-white/10 text-slate-300 hover:bg-white/20'"
-                        class="px-3 py-1 rounded-xl text-xs transition cursor-pointer flex items-center space-x-1">
-                    <i data-lucide="pill" class="w-3 h-3"></i>
-                    <span>Pharmacy</span>
-                </button>
-                <button @click="activeDept = 'emergency'" 
-                        :class="activeDept === 'emergency' ? 'bg-amber-500 text-white font-bold' : 'bg-white/10 text-slate-300 hover:bg-white/20'"
-                        class="px-3 py-1 rounded-xl text-xs transition cursor-pointer flex items-center space-x-1">
-                    <i data-lucide="zap" class="w-3 h-3"></i>
-                    <span>Emergency</span>
-                </button>
-                <button @click="activeDept = 'inpatient'" 
-                        :class="activeDept === 'inpatient' ? 'bg-cyan-500 text-white font-bold' : 'bg-white/10 text-slate-300 hover:bg-white/20'"
-                        class="px-3 py-1 rounded-xl text-xs transition cursor-pointer flex items-center space-x-1">
-                    <i data-lucide="bed" class="w-3 h-3"></i>
-                    <span>Inpatient</span>
-                </button>
-                <button @click="activeDept = 'laboratory'" 
-                        :class="activeDept === 'laboratory' ? 'bg-purple-500 text-white font-bold' : 'bg-white/10 text-slate-300 hover:bg-white/20'"
-                        class="px-3 py-1 rounded-xl text-xs transition cursor-pointer flex items-center space-x-1">
-                    <i data-lucide="flask-conical" class="w-3 h-3"></i>
-                    <span>Laboratory</span>
-                </button>
-                <button @click="activeDept = 'reception'" 
-                        :class="activeDept === 'reception' ? 'bg-indigo-500 text-white font-bold' : 'bg-white/10 text-slate-300 hover:bg-white/20'"
-                        class="px-3 py-1 rounded-xl text-xs transition cursor-pointer flex items-center space-x-1">
-                    <i data-lucide="users" class="w-3 h-3"></i>
-                    <span>Reception / OPD</span>
-                </button>
-                <button @click="activeDept = 'alerts'" 
-                        :class="activeDept === 'alerts' ? 'bg-rose-500 text-white font-bold' : 'bg-white/10 text-slate-300 hover:bg-white/20'"
-                        class="px-3 py-1 rounded-xl text-xs transition cursor-pointer flex items-center space-x-1">
-                    <i data-lucide="alert-octagon" class="w-3 h-3"></i>
-                    <span>Risk Flags ({{ count($metrics['smart_alerts']) }})</span>
-                </button>
-            </div>
-
-            <!-- Cards Grid -->
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                
-                @php
-                    $deptSummaries = $dynamicExecutiveSummary['department_summaries'] ?? [];
-                @endphp
-
-                <!-- 1. Pharmacy Card -->
-                @if(isset($deptSummaries['pharmacy']))
-                @php $phm = $deptSummaries['pharmacy']; @endphp
-                <div x-show="activeDept === 'all' || activeDept === 'pharmacy'" x-transition 
-                     class="p-4 rounded-2xl bg-white/5 border border-emerald-500/30 hover:border-emerald-500/50 transition space-y-3">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center space-x-2 text-emerald-300 font-bold">
-                            <div class="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400">
-                                <i data-lucide="pill" class="w-4 h-4"></i>
+                <!-- Reception Operational Bottlenecks (Recurrence & Trend) + Departmental Refunds inside Matrix Tab -->
+                @if(!empty($metrics['reception']['bottlenecks']) || !empty($metrics['reception']['refunds_by_department']))
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                        <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-2">
+                            <div class="font-bold text-xs text-slate-900 dark:text-white flex items-center justify-between">
+                                <span>Reception Bottleneck Recurrence &amp; Trend</span>
+                                <span class="font-mono text-[10px] text-slate-400">vs prior period</span>
                             </div>
-                            <span class="text-sm text-white">{{ $phm['name'] }}</span>
-                        </div>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full {{ $phm['status'] === 'optimal' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300' }}">
-                            {{ $phm['status_badge'] }}
-                        </span>
-                    </div>
-
-                    <div class="flex items-baseline justify-between pt-1">
-                        <div>
-                            <span class="text-2xl font-black text-white">{{ $phm['primary_kpi_value'] }}</span>
-                            <span class="text-[11px] text-slate-400 block">{{ $phm['primary_kpi_label'] }}</span>
-                        </div>
-                        <span class="text-xs font-semibold text-emerald-300 font-mono">{{ $phm['secondary_metric'] }}</span>
-                    </div>
-
-                    <ul class="space-y-1 text-xs text-slate-300 border-t border-white/10 pt-2">
-                        @foreach($phm['bullet_points'] as $bullet)
-                            <li class="flex items-start space-x-1.5">
-                                <i data-lucide="check" class="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5"></i>
-                                <span>{{ $bullet }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-
-                    <div class="p-2 rounded-xl bg-emerald-950/40 border border-emerald-500/20 text-[11px] text-emerald-200">
-                        <strong>Leadership Directive:</strong> {{ $phm['action_recommendation'] }}
-                    </div>
-                </div>
-                @endif
-
-                <!-- 2. Emergency Card -->
-                @if(isset($deptSummaries['emergency']))
-                @php $er = $deptSummaries['emergency']; @endphp
-                <div x-show="activeDept === 'all' || activeDept === 'emergency'" x-transition 
-                     class="p-4 rounded-2xl bg-white/5 border border-amber-500/30 hover:border-amber-500/50 transition space-y-3">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center space-x-2 text-amber-300 font-bold">
-                            <div class="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
-                                <i data-lucide="zap" class="w-4 h-4"></i>
-                            </div>
-                            <span class="text-sm text-white">{{ $er['name'] }}</span>
-                        </div>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full {{ $er['status'] === 'optimal' ? 'bg-amber-500/20 text-amber-300' : 'bg-rose-500/20 text-rose-300' }}">
-                            {{ $er['status_badge'] }}
-                        </span>
-                    </div>
-
-                    <div class="flex items-baseline justify-between pt-1">
-                        <div>
-                            <span class="text-2xl font-black text-white">{{ $er['primary_kpi_value'] }}</span>
-                            <span class="text-[11px] text-slate-400 block">{{ $er['primary_kpi_label'] }}</span>
-                        </div>
-                        <span class="text-xs font-semibold text-amber-300 font-mono">{{ $er['secondary_metric'] }}</span>
-                    </div>
-
-                    <ul class="space-y-1 text-xs text-slate-300 border-t border-white/10 pt-2">
-                        @foreach($er['bullet_points'] as $bullet)
-                            <li class="flex items-start space-x-1.5">
-                                <i data-lucide="check" class="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5"></i>
-                                <span>{{ $bullet }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-
-                    <div class="p-2 rounded-xl bg-amber-950/40 border border-amber-500/20 text-[11px] text-amber-200">
-                        <strong>Leadership Directive:</strong> {{ $er['action_recommendation'] }}
-                    </div>
-                </div>
-                @endif
-
-                <!-- 3. Inpatient Card -->
-                @if(isset($deptSummaries['inpatient']))
-                @php $ipd = $deptSummaries['inpatient']; @endphp
-                <div x-show="activeDept === 'all' || activeDept === 'inpatient'" x-transition 
-                     class="p-4 rounded-2xl bg-white/5 border border-cyan-500/30 hover:border-cyan-500/50 transition space-y-3">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center space-x-2 text-cyan-300 font-bold">
-                            <div class="p-1.5 rounded-lg bg-cyan-500/20 text-cyan-400">
-                                <i data-lucide="bed" class="w-4 h-4"></i>
-                            </div>
-                            <span class="text-sm text-white">{{ $ipd['name'] }}</span>
-                        </div>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full {{ $ipd['status'] === 'optimal' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-blue-500/20 text-blue-300' }}">
-                            {{ $ipd['status_badge'] }}
-                        </span>
-                    </div>
-
-                    <div class="flex items-baseline justify-between pt-1">
-                        <div>
-                            <span class="text-2xl font-black text-white">{{ $ipd['primary_kpi_value'] }}</span>
-                            <span class="text-[11px] text-slate-400 block">{{ $ipd['primary_kpi_label'] }}</span>
-                        </div>
-                        <span class="text-xs font-semibold text-cyan-300 font-mono">{{ $ipd['secondary_metric'] }}</span>
-                    </div>
-
-                    <ul class="space-y-1 text-xs text-slate-300 border-t border-white/10 pt-2">
-                        @foreach($ipd['bullet_points'] as $bullet)
-                            <li class="flex items-start space-x-1.5">
-                                <i data-lucide="check" class="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5"></i>
-                                <span>{{ $bullet }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-
-                    <div class="p-2 rounded-xl bg-cyan-950/40 border border-cyan-500/20 text-[11px] text-cyan-200">
-                        <strong>Leadership Directive:</strong> {{ $ipd['action_recommendation'] }}
-                    </div>
-                </div>
-                @endif
-
-                <!-- 4. Laboratory Card -->
-                @if(isset($deptSummaries['laboratory']))
-                @php $lab = $deptSummaries['laboratory']; @endphp
-                <div x-show="activeDept === 'all' || activeDept === 'laboratory'" x-transition 
-                     class="p-4 rounded-2xl bg-white/5 border border-purple-500/30 hover:border-purple-500/50 transition space-y-3">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center space-x-2 text-purple-300 font-bold">
-                            <div class="p-1.5 rounded-lg bg-purple-500/20 text-purple-400">
-                                <i data-lucide="flask-conical" class="w-4 h-4"></i>
-                            </div>
-                            <span class="text-sm text-white">{{ $lab['name'] }}</span>
-                        </div>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300">
-                            {{ $lab['status_badge'] }}
-                        </span>
-                    </div>
-
-                    <div class="flex items-baseline justify-between pt-1">
-                        <div>
-                            <span class="text-2xl font-black text-white">{{ $lab['primary_kpi_value'] }}</span>
-                            <span class="text-[11px] text-slate-400 block">{{ $lab['primary_kpi_label'] }}</span>
-                        </div>
-                        <span class="text-xs font-semibold text-purple-300 font-mono">{{ $lab['secondary_metric'] }}</span>
-                    </div>
-
-                    <ul class="space-y-1 text-xs text-slate-300 border-t border-white/10 pt-2">
-                        @foreach($lab['bullet_points'] as $bullet)
-                            <li class="flex items-start space-x-1.5">
-                                <i data-lucide="check" class="w-3.5 h-3.5 text-purple-400 shrink-0 mt-0.5"></i>
-                                <span>{{ $bullet }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-
-                    <div class="p-2 rounded-xl bg-purple-950/40 border border-purple-500/20 text-[11px] text-purple-200">
-                        <strong>Leadership Directive:</strong> {{ $lab['action_recommendation'] }}
-                    </div>
-                </div>
-                @endif
-
-                <!-- 5. Outpatient / Reception Card -->
-                @if(isset($deptSummaries['reception']))
-                @php $rec = $deptSummaries['reception']; @endphp
-                <div x-show="activeDept === 'all' || activeDept === 'reception'" x-transition 
-                     class="p-4 rounded-2xl bg-white/5 border border-indigo-500/30 hover:border-indigo-500/50 transition space-y-3">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center space-x-2 text-indigo-300 font-bold">
-                            <div class="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400">
-                                <i data-lucide="users" class="w-4 h-4"></i>
-                            </div>
-                            <span class="text-sm text-white">{{ $rec['name'] }}</span>
-                        </div>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full {{ $rec['status'] === 'optimal' ? 'bg-indigo-500/20 text-indigo-300' : 'bg-amber-500/20 text-amber-300' }}">
-                            {{ $rec['status_badge'] }}
-                        </span>
-                    </div>
-
-                    <div class="flex items-baseline justify-between pt-1">
-                        <div>
-                            <span class="text-2xl font-black text-white">{{ $rec['primary_kpi_value'] }}</span>
-                            <span class="text-[11px] text-slate-400 block">{{ $rec['primary_kpi_label'] }}</span>
-                        </div>
-                        <span class="text-xs font-semibold text-indigo-300 font-mono">{{ $rec['secondary_metric'] }}</span>
-                    </div>
-
-                    <ul class="space-y-1 text-xs text-slate-300 border-t border-white/10 pt-2">
-                        @foreach($rec['bullet_points'] as $bullet)
-                            <li class="flex items-start space-x-1.5">
-                                <i data-lucide="check" class="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5"></i>
-                                <span>{{ $bullet }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-
-                    <div class="p-2 rounded-xl bg-indigo-950/40 border border-indigo-500/20 text-[11px] text-indigo-200">
-                        <strong>Leadership Directive:</strong> {{ $rec['action_recommendation'] }}
-                    </div>
-                </div>
-                @endif
-
-                <!-- 6. Clinical Risk & Audit Flags (if any) -->
-                @php
-                    $activeFindings = ($officialInsight && !empty($officialInsight->key_findings))
-                        ? $officialInsight->key_findings
-                        : ($dynamicExecutiveSummary['key_findings'] ?? []);
-                @endphp
-                @foreach($metrics['smart_alerts'] as $alert)
-                    <div x-show="activeDept === 'all' || activeDept === 'alerts'" x-transition 
-                         class="p-4 rounded-2xl bg-rose-950/30 border border-rose-500/40 hover:border-rose-500/60 transition space-y-2">
-                        <div class="flex items-center justify-between text-rose-300 font-bold">
-                            <div class="flex items-center space-x-2">
-                                <div class="p-1.5 rounded-lg bg-rose-500/20 text-rose-400">
-                                    <i data-lucide="alert-octagon" class="w-4 h-4"></i>
+                            @forelse($metrics['reception']['bottlenecks'] ?? [] as $bot)
+                                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border {{ $bot['is_recurring'] ? 'border-amber-400/60' : 'border-slate-200 dark:border-slate-700' }}">
+                                    <span class="font-semibold text-slate-800 dark:text-slate-200 truncate">{{ $bot['issue'] }}</span>
+                                    <div class="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
+                                        <span class="font-bold">{{ $bot['current_count'] }}&times;</span>
+                                        @if($bot['trend'] === 'increasing')
+                                            <span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 font-bold text-[10px]">↑ Increasing (prev {{ $bot['previous_count'] }})</span>
+                                        @elseif($bot['trend'] === 'decreasing')
+                                            <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 font-bold text-[10px]">↓ Decreasing (prev {{ $bot['previous_count'] }})</span>
+                                        @else
+                                            <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 font-bold text-[10px]">● {{ $bot['is_recurring'] ? 'Recurring' : 'Stable' }}</span>
+                                        @endif
+                                    </div>
                                 </div>
-                                <span class="text-sm text-white">{{ $alert['title'] }}</span>
-                            </div>
-                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 uppercase">Risk Flag</span>
+                            @empty
+                                <div class="text-slate-400 italic">No bottlenecks logged in selected range.</div>
+                            @endforelse
                         </div>
-                        <p class="text-xs text-slate-200 leading-normal">{{ $alert['description'] }}</p>
-                    </div>
-                @endforeach
 
-                @foreach($activeFindings as $find)
-                    <div x-show="activeDept === 'all'" x-transition 
-                         class="p-4 rounded-2xl bg-white/5 border border-blue-500/30 hover:border-blue-500/50 transition space-y-2">
-                        <div class="flex items-center space-x-2 text-blue-300 font-bold">
-                            <div class="p-1.5 rounded-lg bg-blue-500/20 text-blue-400">
-                                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+                        <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-2">
+                            <div class="font-bold text-xs text-slate-900 dark:text-white flex items-center justify-between">
+                                <span>Reception Refunds by Department</span>
+                                <span class="font-mono font-bold text-rose-600">{{ $metrics['reception']['total_refunds'] ?? 0 }} total</span>
                             </div>
-                            <span class="text-sm text-white">Clinical Performance Finding</span>
+                            @forelse($metrics['reception']['refunds_by_department'] ?? [] as $rDept => $rInfo)
+                                <div class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1">
+                                    <div class="flex items-center justify-between">
+                                        <span class="font-bold text-slate-800 dark:text-slate-200">{{ $rDept }}</span>
+                                        <span class="font-mono font-bold text-rose-600">{{ $rInfo['count'] }} refunds</span>
+                                    </div>
+                                    <div class="flex flex-wrap gap-1">
+                                        @foreach($rInfo['reasons'] as $rName => $rCount)
+                                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600">{{ $rCount }}&times; {{ $rName }}</span>
+                                        @endforeach
+                                    </div>
+                                </div>
+                            @empty
+                                <div class="text-slate-400 italic">Zero refunds recorded in selected range.</div>
+                            @endforelse
                         </div>
-                        <p class="text-xs text-slate-200 leading-normal">{{ $find }}</p>
                     </div>
-                @endforeach
+                @endif
 
-            </div>
-        </div>
+                <!-- Alerts & Findings Tab -->
+                <div x-show="briefingTab === 'alerts'" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    @forelse($smartAlerts as $alert)
+                        <div class="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/50 space-y-1">
+                            <div class="font-bold text-rose-700 dark:text-rose-300">{{ $alert['title'] }}</div>
+                            <p class="text-slate-600 dark:text-slate-300">{{ $alert['description'] }}</p>
+                        </div>
+                    @empty
+                        <div class="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-semibold">
+                            No critical smart alerts active for this period.
+                        </div>
+                    @endforelse
 
-        <!-- ───────────────────────────────────────────────────────────── -->
-        <!-- VIEW 2: Department Operational Matrix (Tabular Comparison)    -->
-        <!-- ───────────────────────────────────────────────────────────── -->
-        <div x-show="viewMode === 'matrix'" x-transition class="overflow-x-auto">
-            <table class="w-full text-left text-xs border-collapse">
-                <thead>
-                    <tr class="border-b border-slate-700 text-slate-400 text-[11px] uppercase tracking-wider">
-                        <th class="py-2.5 px-3">Department</th>
-                        <th class="py-2.5 px-3">Primary Throughput</th>
-                        <th class="py-2.5 px-3">Core Quality KPI</th>
-                        <th class="py-2.5 px-3">Operational Status</th>
-                        <th class="py-2.5 px-3">Executive Action / Finding</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-800 text-slate-200">
-                    <tr class="hover:bg-white/5 transition">
-                        <td class="py-3 px-3 font-bold text-white flex items-center space-x-2">
-                            <i data-lucide="pill" class="w-4 h-4 text-emerald-400"></i>
-                            <span>Hospital Pharmacy</span>
-                        </td>
-                        <td class="py-3 px-3 font-mono">{{ number_format($metrics['pharmacy']['total_served_rx']) }} Prescriptions</td>
-                        <td class="py-3 px-3">
-                            <span class="font-bold font-mono text-emerald-400">{{ $metrics['pharmacy']['prescription_fill_rate'] }}%</span> Fill Rate
-                        </td>
-                        <td class="py-3 px-3">
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300' }}">
-                                {{ $metrics['pharmacy']['prescription_fill_rate'] >= 85 ? 'Optimal' : 'Stockout Alert' }}
-                            </span>
-                        </td>
-                        <td class="py-3 px-3 text-slate-300">
-                            {{ $metrics['pharmacy']['root_causes']['stockout'] ?? 0 }} stockout losses &bull; Net credit exposure: ${{ number_format($metrics['pharmacy']['net_credit_exposure'], 2) }}
-                        </td>
-                    </tr>
-
-                    <tr class="hover:bg-white/5 transition">
-                        <td class="py-3 px-3 font-bold text-white flex items-center space-x-2">
-                            <i data-lucide="zap" class="w-4 h-4 text-amber-400"></i>
-                            <span>Emergency Triage</span>
-                        </td>
-                        <td class="py-3 px-3 font-mono">{{ number_format($metrics['emergency']['total_er_cases']) }} Acute Cases</td>
-                        <td class="py-3 px-3">
-                            <span class="font-bold font-mono text-amber-400">{{ $metrics['emergency']['conversion_rate_percent'] }}%</span> IPD Yield
-                        </td>
-                        <td class="py-3 px-3">
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300">
-                                {{ $metrics['emergency']['true_in_er_mortality_rate'] < 2 ? 'Stable Triage' : 'High Mortality' }}
-                            </span>
-                        </td>
-                        <td class="py-3 px-3 text-slate-300">
-                            {{ number_format($metrics['emergency']['admitted_to_ipd']) }} transferred to ward &bull; True in-ER mortality: {{ $metrics['emergency']['true_in_er_mortality_rate'] }}%
-                        </td>
-                    </tr>
-
-                    <tr class="hover:bg-white/5 transition">
-                        <td class="py-3 px-3 font-bold text-white flex items-center space-x-2">
-                            <i data-lucide="bed" class="w-4 h-4 text-cyan-400"></i>
-                            <span>Inpatient Wards</span>
-                        </td>
-                        <td class="py-3 px-3 font-mono">{{ $metrics['inpatient']['active_beds'] }} Operational Beds</td>
-                        <td class="py-3 px-3">
-                            <span class="font-bold font-mono text-cyan-400">{{ $metrics['inpatient']['bed_occupancy_rate'] }}%</span> BOR
-                        </td>
-                        <td class="py-3 px-3">
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {{ $metrics['inpatient']['bed_occupancy_rate'] > 85 ? 'bg-rose-500/20 text-rose-300' : 'bg-cyan-500/20 text-cyan-300' }}">
-                                {{ $metrics['inpatient']['bed_occupancy_rate'] > 85 ? 'Surge Warning' : 'Normal Census' }}
-                            </span>
-                        </td>
-                        <td class="py-3 px-3 text-slate-300">
-                            ALOS: {{ $metrics['inpatient']['average_length_of_stay'] }} days &bull; C-Section delivery rate: {{ $metrics['inpatient']['c_section_rate_percent'] }}%
-                        </td>
-                    </tr>
-
-                    <tr class="hover:bg-white/5 transition">
-                        <td class="py-3 px-3 font-bold text-white flex items-center space-x-2">
-                            <i data-lucide="flask-conical" class="w-4 h-4 text-purple-400"></i>
-                            <span>Diagnostic Laboratory</span>
-                        </td>
-                        <td class="py-3 px-3 font-mono">{{ number_format($metrics['laboratory']['total_tests']) }} Tests Across 13 Benches</td>
-                        <td class="py-3 px-3">
-                            <span class="font-bold font-mono text-purple-400">{{ $metrics['laboratory']['tests_per_patient_ratio'] }}x</span> Ratio
-                        </td>
-                        <td class="py-3 px-3">
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/20 text-purple-300">
-                                High Diagnostic Yield
-                            </span>
-                        </td>
-                        <td class="py-3 px-3 text-slate-300">
-                            External B2B partner referrals: {{ $metrics['laboratory']['b2b_partner_share_percent'] }}%
-                        </td>
-                    </tr>
-
-                    <tr class="hover:bg-white/5 transition">
-                        <td class="py-3 px-3 font-bold text-white flex items-center space-x-2">
-                            <i data-lucide="users" class="w-4 h-4 text-indigo-400"></i>
-                            <span>Outpatient / Reception</span>
-                        </td>
-                        <td class="py-3 px-3 font-mono">{{ number_format($metrics['reception']['total_footfall']) }} Registered Patients</td>
-                        <td class="py-3 px-3">
-                            <span class="font-bold font-mono text-indigo-400">{{ $metrics['reception']['doctor_capture_rate'] }}%</span> Rx Capture
-                        </td>
-                        <td class="py-3 px-3">
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {{ $metrics['reception']['doctor_capture_rate'] >= 70 ? 'bg-indigo-500/20 text-indigo-300' : 'bg-amber-500/20 text-amber-300' }}">
-                                {{ $metrics['reception']['doctor_capture_rate'] >= 70 ? 'Optimal' : 'Prescription Leakage' }}
-                            </span>
-                        </td>
-                        <td class="py-3 px-3 text-slate-300">
-                            {{ number_format($metrics['reception']['total_consultations']) }} Doctor Consults &bull; Monitor 'Pharmacy lama iman'
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-
-        <!-- ───────────────────────────────────────────────────────────── -->
-        <!-- VIEW 3: Executive Boardroom Memo (Formal Narrative)          -->
-        <!-- ───────────────────────────────────────────────────────────── -->
-        <div x-show="viewMode === 'memo'" x-transition class="space-y-4">
-            <div class="p-4 lg:p-5 rounded-2xl bg-white/5 border border-white/10 space-y-3">
-                <div class="flex items-center justify-between text-xs text-slate-400 border-b border-white/10 pb-2">
-                    <span class="font-bold text-white">CONFIDENTIAL &bull; HOSPITAL EXECUTIVE SUMMARY</span>
-                    <span class="font-mono">Generated: {{ now()->toFormattedDateString() }}</span>
+                    @foreach($activeFindings as $find)
+                        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+                            <div class="font-bold text-brand-primary">Clinical Finding</div>
+                            <p class="text-slate-600 dark:text-slate-300">{{ $find }}</p>
+                        </div>
+                    @endforeach
                 </div>
-                <p class="text-sm text-slate-200 leading-relaxed font-normal">
-                    {{ $officialInsight->executive_summary ?? ($dynamicExecutiveSummary['executive_summary'] ?? 'Clinical operations across the departments showed steady throughput.') }}
-                </p>
 
-                @if(!empty($activeFindings))
-                    <div class="pt-2 border-t border-white/10 space-y-1.5">
-                        <span class="text-xs font-bold uppercase tracking-wider text-blue-300">Key Clinical Audit Findings:</span>
-                        <ul class="list-disc list-inside text-xs text-slate-300 space-y-1">
+                <!-- Directives Tab -->
+                <div x-show="briefingTab === 'directives'" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    @foreach($deptSummaries as $summary)
+                        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                            <div class="flex items-center justify-between">
+                                <strong class="text-slate-900 dark:text-white">{{ $summary['name'] }}</strong>
+                                <span class="hc-badge hc-badge-brand">{{ $summary['status_badge'] }}</span>
+                            </div>
+                            <ul class="space-y-1 text-slate-600 dark:text-slate-300">
+                                @foreach($summary['bullet_points'] ?? [] as $bullet)
+                                    <li>&bull; {{ $bullet }}</li>
+                                @endforeach
+                            </ul>
+                            <div class="pt-1.5 border-t border-slate-200 dark:border-slate-700 text-[11px] text-brand-primary font-semibold">
+                                {{ $summary['action_recommendation'] ?? '' }}
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+
+                <!-- Memo Tab -->
+                <div x-show="briefingTab === 'memo'" class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                    <p class="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                        {{ $officialInsight->executive_summary ?? ($dynamicExecutiveSummary['executive_summary'] ?? 'Clinical operations across the departments showed steady throughput.') }}
+                    </p>
+                    @if(!empty($activeFindings))
+                        <ul class="list-disc list-inside space-y-1 text-slate-600 dark:text-slate-300">
                             @foreach($activeFindings as $f)
                                 <li>{{ $f }}</li>
                             @endforeach
                         </ul>
-                    </div>
-                @endif
+                    @endif
+                </div>
             </div>
         </div>
+    </div>
 
-        <!-- Hidden Plain Text Source for Copying -->
-        <div id="leadershipBriefExportText" class="hidden">
+    <!-- Hidden Plain Text Source for Clipboard Copy -->
+    <div id="leadershipBriefExportText" class="hidden">
 *{{ $officialInsight->title ?? ($dynamicExecutiveSummary['title'] ?? 'Hospital Performance & Clinical Operations Summary') }}*
 Period: {{ $startDate }} to {{ $endDate }}
 
@@ -3016,8 +2232,6 @@ KEY CLINICAL FINDINGS:
 
 AUDIT CHECKS:
 - 4-Point Cross-Departmental Audit: {{ $auditResult['passed_count'] ?? 0 }}/{{ $auditResult['total_checks'] ?? 4 }} Checks Verified
-        </div>
-
     </div>
 
 </div>

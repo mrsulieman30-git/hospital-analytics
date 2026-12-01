@@ -8,6 +8,7 @@ use App\Models\ExecutiveInsight;
 use App\Models\HospitalSetting;
 use App\Services\AnalyticsKpiService;
 use App\Services\CrossDepartmentAuditService;
+use App\Services\CutoffComplianceService;
 use App\Services\LmsLabReportParserService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -19,7 +20,8 @@ class DashboardController extends Controller
     public function __construct(
         protected AnalyticsKpiService $kpiService,
         protected CrossDepartmentAuditService $auditService,
-        protected LmsLabReportParserService $lmsParser
+        protected LmsLabReportParserService $lmsParser,
+        protected CutoffComplianceService $cutoffService
     ) {}
 
     public function index(Request $request): View
@@ -70,7 +72,7 @@ class DashboardController extends Controller
         $dynamicExecutiveSummary = $isRestricted ? null : $this->kpiService->generateExecutiveSummary($metrics, $startDate, $endDate, $filterLabel);
 
         // Department daily submission grid for the target audit date (strictly scoped if restricted)
-        $submissionsQuery = DailyReport::where('report_date', $targetAuditDate);
+        $submissionsQuery = DailyReport::whereDate('report_date', Carbon::parse($targetAuditDate)->toDateString());
         if ($isRestricted && $userDepartmentSlug) {
             $submissionsQuery->where('department', $userDepartmentSlug);
         }
@@ -103,6 +105,10 @@ class DashboardController extends Controller
         $labTestTimeline = $this->lmsParser->getTimelineData('1d', ['CBC', 'GLUCOSE (RBS)', 'URINE ANALYSIS', 'TYPHOID IGM/IGG', 'TSH'], 'total');
         $labCatalog = LmsLabReportParserService::getFormattedCatalog();
         $labTypesMeta = LmsLabReportParserService::LAB_TYPES;
+        $deptConflicts = ($isRestricted && $userDepartmentSlug)
+            ? $this->auditService->getConflictsForDepartment($targetAuditDate, $userDepartmentSlug)
+            : ($auditResult['conflicts'] ?? []);
+        $cutoffStatus = $isRestricted ? null : $this->cutoffService->evaluateForDate($targetAuditDate);
 
         return view('dashboard.index', compact(
             'hospital',
@@ -114,6 +120,8 @@ class DashboardController extends Controller
             'targetAuditDate',
             'metrics',
             'auditResult',
+            'deptConflicts',
+            'cutoffStatus',
             'officialInsight',
             'dynamicExecutiveSummary',
             'dailySubmissions',

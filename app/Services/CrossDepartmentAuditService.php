@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\DailyReport;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 
 class CrossDepartmentAuditService
 {
@@ -12,12 +13,16 @@ class CrossDepartmentAuditService
      */
     public function runAuditForDate(string $date): array
     {
-        $reports = DailyReport::where('report_date', $date)->get()->keyBy('department');
+        $normalizedDate = Carbon::parse($date)->toDateString();
+        $allDayReports = DailyReport::whereDate('report_date', $normalizedDate)->orderBy('id')->get();
+        $reports = $allDayReports->keyBy('department');
 
         $check1 = $this->checkInpatientCensusBalance($reports->get('inpatient'));
         $check2 = $this->checkErToIpdReconciliation($reports->get('emergency'), $reports->get('inpatient'));
         $check3 = $this->checkDoctorToPharmacyCapture($reports->get('reception'), $reports->get('pharmacy'));
         $check4 = $this->checkStockoutPersistence($date);
+        $reconciliation = $this->reconcileReceptionAcrossDepartments($reports, $allDayReports, $normalizedDate);
+        $conflicts = $reconciliation['conflicts'];
 
         $passedCount = 0;
         if ($check1['status'] === 'passed') {
@@ -33,9 +38,14 @@ class CrossDepartmentAuditService
             $passedCount++;
         }
 
+        $overallStatus = $passedCount === 4 ? 'verified' : ($passedCount >= 2 ? 'warning' : 'mismatch');
+        if (! empty($conflicts) && $overallStatus === 'verified') {
+            $overallStatus = 'warning';
+        }
+
         return [
             'date' => $date,
-            'overall_status' => $passedCount === 4 ? 'verified' : ($passedCount >= 2 ? 'warning' : 'mismatch'),
+            'overall_status' => $overallStatus,
             'passed_count' => $passedCount,
             'total_checks' => 4,
             'checks' => [
@@ -43,6 +53,230 @@ class CrossDepartmentAuditService
                 'check_2_er_ipd_reconciliation' => $check2,
                 'check_3_doctor_pharmacy_capture' => $check3,
                 'check_4_stockout_persistence' => $check4,
+            ],
+            'reconciliation' => $reconciliation,
+            'conflicts' => $conflicts,
+        ];
+    }
+
+    /**
+     * Retrieve cross-department patient/service reconciliation conflicts for a specific date and optional department.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getConflictsForDepartment(string $date, ?string $department = null): array
+    {
+        $audit = $this->runAuditForDate($date);
+        $conflicts = $audit['conflicts'] ?? [];
+
+        if ($department === null || $department === '') {
+            return $conflicts;
+        }
+
+        return array_values(array_filter(
+            $conflicts,
+            fn (array $conflict): bool => in_array($department, $conflict['affected_departments'] ?? [], true)
+        ));
+    }
+
+    /**
+     * Reconcile Reception registrations (New OPD + Outside breakdown) and upstream IPD/ER/Yesterday linkages.
+     *
+     * @param  Collection<string, DailyReport>  $reports
+     * @return array{status: string, conflicts: array<int, array<string, mixed>>, summary: array<string, int>}
+     */
+    private function reconcileReceptionAcrossDepartments(Collection $reports, ?Collection $allDayReports = null, ?string $normalizedDate = null): array
+    {
+        $recReport = $reports->get('reception');
+        $receptionReports = $allDayReports
+            ? $allDayReports->where('department', 'reception')->values()
+            : ($recReport ? collect([$recReport]) : collect());
+        $hasReceptionReport = $receptionReports->isNotEmpty();
+        $labReport = $reports->get('laboratory');
+        $ipdReport = $reports->get('inpatient');
+        $erReport = $reports->get('emergency');
+        $hasErReport = $erReport !== null;
+        $erAdmittedIpd = (int) ($erReport?->form_data['section_a']['disposition_admitted_ipd'] ?? 0);
+
+        $prevDate = $normalizedDate ? Carbon::parse($normalizedDate)->subDay()->toDateString() : null;
+        $yesterdayIpdReport = $prevDate
+            ? DailyReport::where('department', 'inpatient')
+                ->whereDate('report_date', $prevDate)
+                ->orderByDesc('id')
+                ->first()
+            : null;
+        $hasYesterdayIpdReport = $yesterdayIpdReport !== null;
+        $yesterdayIpdClosingF = (int) ($yesterdayIpdReport?->form_data['section_a_census']['current_admissions_f'] ?? 0);
+
+        $conflicts = [];
+
+        $recNewOpd = 0;
+        $recLabOutside = 0;
+        $recOtherOutside = 0;
+        $recOutsideTotal = 0;
+        $recTotalRegistered = 0;
+        $recBookedConsults = 0;
+
+        foreach ($receptionReports as $recShiftReport) {
+            $recSecA = $recShiftReport->form_data['section_a'] ?? [];
+            $shiftNewOpd = (int) ($recSecA['new_opd_registrations'] ?? 0);
+            $recNewOpd += $shiftNewOpd;
+
+            $recOutsideBreakdown = is_array($recSecA['outside_breakdown'] ?? null) ? $recSecA['outside_breakdown'] : [];
+            $shiftLabOutside = 0;
+            $shiftOtherOutside = 0;
+            foreach ($recOutsideBreakdown as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $cat = mb_strtolower(trim((string) ($row['category'] ?? '')));
+                $cnt = max(0, (int) ($row['count'] ?? 0));
+                if ($cat === 'lab') {
+                    $shiftLabOutside += $cnt;
+                } elseif ($cat !== '') {
+                    $shiftOtherOutside += $cnt;
+                }
+            }
+
+            $shiftOutsideTotal = isset($recSecA['outside_walkins'])
+                ? (int) $recSecA['outside_walkins']
+                : ($shiftLabOutside + $shiftOtherOutside + (int) ($recSecA['direct_lab_pharmacy_walkins'] ?? 0));
+
+            $recLabOutside += $shiftLabOutside;
+            $recOtherOutside += $shiftOtherOutside;
+            $recOutsideTotal += $shiftOutsideTotal;
+            $recTotalRegistered += (int) ($recSecA['total_footfall'] ?? ($shiftNewOpd + $shiftOutsideTotal));
+
+            foreach ($recShiftReport->form_data['section_b_doctors'] ?? [] as $doc) {
+                if (is_array($doc)) {
+                    $recBookedConsults += max(0, (int) ($doc['booked'] ?? 0));
+                }
+            }
+        }
+
+        $labOutsidePts = (int) ($labReport?->form_data['section_a_volume']['outside_walkin_pts']
+            ?? ($labReport?->form_data['section_a_volume']['outside_patients'] ?? 0));
+        $ipdFromOpd = (int) ($ipdReport?->form_data['section_a_census']['newly_admitted_from_opd'] ?? 0);
+        $ipdPrevA = (int) ($ipdReport?->form_data['section_a_census']['previous_admissions_a'] ?? 0);
+        $ipdNewB = (int) ($ipdReport?->form_data['section_a_census']['newly_admitted_b'] ?? 0);
+        $ipdSecC = $ipdReport?->form_data['section_c_maternity'] ?? [];
+        $ipdProceduresTotal = (int) ($ipdSecC['nvd_normal_delivery'] ?? 0)
+            + (int) ($ipdSecC['c_section_delivery'] ?? 0)
+            + (int) ($ipdSecC['general_surgery'] ?? 0)
+            + (int) ($ipdSecC['ophthalmology_surgery'] ?? 0)
+            + (int) ($ipdSecC['orthopedic_surgery'] ?? 0)
+            + (int) ($ipdSecC['gynecology_operation'] ?? 0);
+        $ipdMaternityAndOt = $ipdProceduresTotal
+            + (int) ($ipdSecC['nicu_admissions'] ?? ($ipdSecC['neonatal_icu_admissions'] ?? 0))
+            + (int) ($ipdSecC['newborn_male'] ?? ($ipdSecC['live_births_male'] ?? 0))
+            + (int) ($ipdSecC['newborn_female'] ?? ($ipdSecC['live_births_female'] ?? 0));
+
+        // 1. Direct Reception Outside (Lab) vs Laboratory Outside Walk-In Patients
+        if ($recReport && $labReport && $recLabOutside !== $labOutsidePts) {
+            $variance = abs($recLabOutside - $labOutsidePts);
+            $conflicts[] = [
+                'code' => 'RECEPTION_LAB_OUTSIDE_MISMATCH',
+                'severity' => 'critical',
+                'title' => 'Reception vs Laboratory Outside Walk-In Conflict',
+                'message' => "Reception registered {$recLabOutside} Outside Lab patient(s), while Laboratory reported {$labOutsidePts} Outside Walk-In patient(s) (variance: {$variance}).",
+                'action' => 'Alert Reception, Laboratory, Admin & Analytics Officer to reconcile Outside Lab cashier tickets vs Laboratory accessions.',
+                'affected_departments' => ['reception', 'laboratory'],
+                'expected' => $recLabOutside,
+                'actual' => $labOutsidePts,
+            ];
+        }
+
+        // 2. Reception Total Registered vs Sum of Accounted Departmental Patient Inputs
+        if ($recReport && $recTotalRegistered > 0 && ($recBookedConsults > 0 || $labReport)) {
+            $opdAccounted = $recBookedConsults > 0 ? $recBookedConsults : $recNewOpd;
+            $labAccounted = $labReport ? $labOutsidePts : $recLabOutside;
+            $downstreamAccounted = $opdAccounted + $labAccounted + $recOtherOutside;
+
+            if ($downstreamAccounted !== $recTotalRegistered) {
+                $variance = abs($recTotalRegistered - $downstreamAccounted);
+                $conflicts[] = [
+                    'code' => 'RECEPTION_TOTAL_DEPARTMENT_MISMATCH',
+                    'severity' => 'warning',
+                    'title' => 'Reception Total Registered vs Departmental Intake Conflict',
+                    'message' => "Reception logged {$recTotalRegistered} total registered patients (New OPD: {$recNewOpd}, Outside: {$recOutsideTotal}), whereas tracked department inputs total {$downstreamAccounted} (OPD Consults: {$opdAccounted}, Lab Outside: {$labAccounted}, Other Outside: {$recOtherOutside}). Variance: {$variance}.",
+                    'action' => 'Reconcile Reception registrations against Doctor OPD queue, Laboratory outside intake, and IPD/OT admissions.',
+                    'affected_departments' => ['reception', 'laboratory', 'inpatient'],
+                    'expected' => $recTotalRegistered,
+                    'actual' => $downstreamAccounted,
+                ];
+            }
+        }
+
+        // 3. IPD OPD Admissions & Section C Maternity/OT Linkage with Reception
+        if ($recReport && $ipdReport) {
+            if ($ipdFromOpd > $recNewOpd) {
+                $conflicts[] = [
+                    'code' => 'IPD_OPD_EXCEEDS_RECEPTION',
+                    'severity' => 'warning',
+                    'title' => 'IPD OPD Admissions Exceed Reception New OPD Registrations',
+                    'message' => "IPD reported {$ipdFromOpd} admissions from OPD, while Reception registered only {$recNewOpd} New OPD patient(s).",
+                    'action' => 'Verify OPD admission slips between Reception registration desk and IPD ward nursing intake.',
+                    'affected_departments' => ['reception', 'inpatient'],
+                    'expected' => $recNewOpd,
+                    'actual' => $ipdFromOpd,
+                ];
+            } elseif ($recTotalRegistered === 0 && ($ipdFromOpd > 0 || $ipdMaternityAndOt > 0)) {
+                $conflicts[] = [
+                    'code' => 'IPD_ACTIVITY_WITHOUT_RECEPTION',
+                    'severity' => 'warning',
+                    'title' => 'IPD OPD / OT Activity Logged Without Reception Registration',
+                    'message' => "IPD logged {$ipdFromOpd} OPD admission(s) and {$ipdMaternityAndOt} Maternity/OT procedure(s), while Reception reported 0 registered patients.",
+                    'action' => 'Confirm all surgical, obstetric, and OPD patients were registered at Reception.',
+                    'affected_departments' => ['reception', 'inpatient'],
+                    'expected' => 0,
+                    'actual' => max($ipdFromOpd, $ipdMaternityAndOt),
+                ];
+            }
+        }
+
+        if ($yesterdayIpdReport && $ipdReport && $yesterdayIpdClosingF !== $ipdPrevA) {
+            $variance = abs($yesterdayIpdClosingF - $ipdPrevA);
+            $conflicts[] = [
+                'code' => 'IPD_YESTERDAY_CLOSING_MISMATCH',
+                'severity' => 'warning',
+                'title' => 'IPD Opening [A] vs Yesterday Closing [=F] Conflict',
+                'message' => "Yesterday ({$prevDate}) closed IPD census [=F] at {$yesterdayIpdClosingF}, while today's opening Previous Admissions [A] is {$ipdPrevA} (variance: {$variance}).",
+                'action' => 'Reconcile the 6:00 AM shift handover ledger between yesterday closing census [=F] and today opening census [A].',
+                'affected_departments' => ['inpatient'],
+                'expected' => $yesterdayIpdClosingF,
+                'actual' => $ipdPrevA,
+            ];
+        }
+
+        if ($ipdReport && $ipdProceduresTotal > ($ipdPrevA + $ipdNewB)) {
+            $totalIpdPool = $ipdPrevA + $ipdNewB;
+            $conflicts[] = [
+                'code' => 'IPD_OT_EXCEEDS_CENSUS_POOL',
+                'severity' => 'warning',
+                'title' => 'IPD Maternity & OT Procedures Exceed Ward Census Pool',
+                'message' => "Section C logged {$ipdProceduresTotal} deliveries/OT surgeries, exceeding today's total IPD patient pool ({$totalIpdPool} = [A] {$ipdPrevA} + [B] {$ipdNewB}).",
+                'action' => 'Verify whether day-case OT or delivery patients were included in Newly Admitted [B].',
+                'affected_departments' => ['inpatient'],
+                'expected' => $totalIpdPool,
+                'actual' => $ipdProceduresTotal,
+            ];
+        }
+
+        return [
+            'status' => empty($conflicts) ? 'passed' : 'conflict',
+            'conflicts' => $conflicts,
+            'summary' => [
+                'has_reception_report' => $hasReceptionReport ? 1 : 0,
+                'reception_total_registered' => $recTotalRegistered,
+                'reception_new_opd' => $recNewOpd,
+                'reception_outside_lab' => $recLabOutside,
+                'lab_outside_patients' => $labOutsidePts,
+                'ipd_from_opd' => $ipdFromOpd,
+                'ipd_maternity_and_ot' => $ipdMaternityAndOt,
+                'has_er_report' => $hasErReport ? 1 : 0,
+                'er_admitted_ipd' => $erAdmittedIpd,
+                'has_yesterday_ipd_report' => $hasYesterdayIpdReport ? 1 : 0,
+                'yesterday_ipd_closing_f' => $yesterdayIpdClosingF,
             ],
         ];
     }
@@ -77,11 +311,13 @@ class CrossDepartmentAuditService
         $isBalanced = ($expectedF === $f);
 
         return [
-            'title' => 'Audit Check 1: Inpatient Bed Census Balance',
+            'title' => 'Audit Check 1: Inpatient Bed Census Balance (6:00 AM)',
             'status' => $isBalanced ? 'passed' : 'failed',
             'badge' => $isBalanced ? 'Balanced' : 'Census Mismatch',
-            'clinical_objective' => 'Enforce mathematical bed integrity and prevent phantom bed occupancy or unrecorded discharges/deaths.',
-            'formula' => "[A: {$a}] + [B: {$b}] - [C: {$c}] - [D: {$d}] - [E: {$e}] = Expected {$expectedF} vs Recorded {$f}",
+            'clinical_objective' => 'Enforce mathematical bed integrity at 6:00 AM shift handover and prevent phantom bed occupancy or unrecorded discharges/deaths.',
+            'formula' => $d > 0
+                ? "[A: {$a}] + [B: {$b}] - [C: {$c}] - [D: {$d}] - [E: {$e}] = Expected {$expectedF} vs Recorded {$f}"
+                : "[A: {$a}] + [B: {$b}] - [C: {$c}] - [E: {$e}] = Expected {$expectedF} vs Recorded {$f}",
             'message' => $isBalanced
                 ? 'Strict formula check verified: Bed census reconciles with 100% mathematical precision.'
                 : "Discrepancy detected: Calculated census ({$expectedF}) does not match reported ending census ({$f}). Difference: ".abs($expectedF - $f).' patient(s).',

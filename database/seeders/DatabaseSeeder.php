@@ -9,6 +9,8 @@ use App\Models\DepartmentForm;
 use App\Models\ExecutiveInsight;
 use App\Models\HospitalSetting;
 use App\Models\User;
+use App\Services\LabInventoryCatalogService;
+use App\Services\ReceptionCatalogService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 
@@ -78,7 +80,7 @@ class DatabaseSeeder extends Seeder
                 'cadence' => 'shift_based',
                 'allowed_shifts' => ['Morning', 'Afternoon', 'Night', 'Full Day'],
                 'dropdown_options' => [
-                    'doctors' => ['Dr. Hatem', 'Dr. Keysar', 'Dr. Kaafi', 'Dr. Muslim', 'Dr. Safiyo', 'Dr. Huruse', 'Dr. Jama', 'Other Dr.'],
+                    'doctors' => ReceptionCatalogService::DEFAULT_DOCTORS,
                     'external_sources' => ['Walk-In Local', 'Banadir Partner Clinic', 'Madina Referral', 'Private Clinic', 'Emergency Prescription'],
                     'stockout_drugs' => ['Ceftriaxone 1g Inj', 'Amoxiclav 625mg Tab', 'Paracetamol 500mg IV', 'Omeprazole 40mg Inj', 'Metronidazole 500mg Inf', 'Insulin Regular 100IU', 'Salbutamol Nebules', 'Ciprofloxacin 500mg Tab', 'Artemether/Lumefantrine', 'Tramadol 50mg Inj', 'Azithromycin 500mg Tab', 'Ceftriaxone 500mg Inj'],
                     'near_expiry_drugs' => ['Gentamicin 80mg Inj', 'Diclofenac 75mg Inj', 'Hydrocortisone 100mg', 'Diazepam 10mg Inj', 'Furosemide 20mg Inj'],
@@ -196,6 +198,10 @@ class DatabaseSeeder extends Seeder
                         'Blood Cross-matching',
                         'Thyroid Profile (TSH/FT4)',
                     ],
+                    'brands' => LabInventoryCatalogService::DEFAULT_BRANDS,
+                    'inventory_categories' => LabInventoryCatalogService::DEFAULT_CATEGORIES,
+                    'brands' => LabInventoryCatalogService::DEFAULT_BRANDS,
+                    'inventory_categories' => LabInventoryCatalogService::DEFAULT_CATEGORIES,
                     'suppliers' => [
                         'Somali Medical Supplies Co.',
                         'Horn of Africa Diagnostic Distributors',
@@ -242,9 +248,14 @@ class DatabaseSeeder extends Seeder
                 'cadence' => 'shift_based',
                 'allowed_shifts' => ['Morning', 'Afternoon', 'Night', 'Full Day'],
                 'dropdown_options' => [
-                    'doctors' => ['Dr. Hatem', 'Dr. Keysar', 'Dr. Kaafi', 'Dr. Muslim', 'Dr. Safiyo', 'Dr. Huruse', 'Dr. Jama', 'Dr. Asha', 'Other Dr.'],
+                    'doctors' => ReceptionCatalogService::DEFAULT_DOCTORS,
+                    'outside_categories' => ReceptionCatalogService::DEFAULT_OUTSIDE_CATEGORIES,
+                    'cancellation_reasons' => ReceptionCatalogService::DEFAULT_CANCELLATION_REASONS,
+                    'bottleneck_issues' => ReceptionCatalogService::DEFAULT_BOTTLENECK_ISSUES,
+                    'refund_departments' => ReceptionCatalogService::DEFAULT_REFUND_DEPARTMENTS,
+                    'refund_reasons' => ReceptionCatalogService::DEFAULT_REFUND_REASONS,
                     'payment_methods' => ['Cash (USD)', 'Cash (SOS)', 'Hormuud EVC Plus', 'Dahabshiil eDahab', 'Corporate Insurance', 'Free / Waiver'],
-                    'visit_types' => ['New Consultation', 'Follow-Up Visit', 'Direct Lab Only', 'Direct Pharmacy Only', 'Emergency Triage', 'Dressing / Injections'],
+                    'visit_types' => ['New OPD Registration', 'Outside Walk-In'],
                 ],
                 'sort_order' => 5,
             ],

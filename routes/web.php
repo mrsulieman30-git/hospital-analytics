@@ -33,6 +33,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/create', [DepartmentReportController::class, 'create'])->name('create');
         Route::post('/', [DepartmentReportController::class, 'store'])->name('store');
         Route::post('/laboratory/parse-lms', [DepartmentReportController::class, 'parseLmsReport'])->name('lab.parse-lms');
+        Route::get('/laboratory/reception-outside-sync', [DepartmentReportController::class, 'receptionOutsideLabSync'])->name('lab.reception-outside-sync');
+        Route::get('/inpatient/cross-dept-sync', [DepartmentReportController::class, 'inpatientCrossDeptSync'])->name('ipd.cross-dept-sync');
+        Route::get('/daily-pack/download', [DepartmentReportController::class, 'downloadDailyPack'])->name('daily-pack');
+        Route::post('/laboratory/dropdown-options', [DepartmentReportController::class, 'addLabDropdownOption'])->name('lab.dropdown-options');
+        Route::post('/pharmacy/dropdown-options', [DepartmentReportController::class, 'addPharmacyDropdownOption'])->name('pharmacy.dropdown-options');
+        Route::post('/reception/dropdown-options', [DepartmentReportController::class, 'addReceptionDropdownOption'])->name('reception.dropdown-options');
         Route::get('/{report}', [DepartmentReportController::class, 'show'])->name('show');
         Route::get('/{report}/edit', [DepartmentReportController::class, 'edit'])->name('edit');
         Route::put('/{report}', [DepartmentReportController::class, 'update'])->name('update');

@@ -102,6 +102,60 @@
         </div>
     @endif
 
+    @if(!empty($editHistory['fields'] ?? []))
+        <div class="p-4 rounded-2xl bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-400/70 dark:border-yellow-700 text-xs space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 font-bold text-yellow-950 dark:text-yellow-100">
+                    <i data-lucide="history" class="w-4 h-4 text-yellow-600 shrink-0"></i>
+                    <span>Field Edit History &mdash; {{ $editHistory['total_edited_fields'] }} Field(s) Modified Across {{ $editHistory['total_edit_events'] }} Update(s)</span>
+                </div>
+                <span class="text-[11px] font-mono text-yellow-800 dark:text-yellow-300">Hover any yellow badge for full edit timeline</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                @foreach($editHistory['fields'] as $fieldInfo)
+                    <span title="{{ $fieldInfo['hover_text'] }}"
+                          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-yellow-200/80 dark:bg-yellow-500/25 border border-yellow-500/70 text-yellow-950 dark:text-yellow-100 font-semibold cursor-help">
+                        <span>{{ $fieldInfo['label'] }}:</span>
+                        <span class="font-mono line-through text-rose-700 dark:text-rose-300">{{ $fieldInfo['first_previous'] }}</span>
+                        <span>&rarr;</span>
+                        <span class="font-mono font-bold">{{ $fieldInfo['latest_current'] }}</span>
+                        @if($fieldInfo['edit_count'] > 1)
+                            <span class="px-1.5 py-0.2 rounded-full bg-yellow-500/30 text-[10px] font-mono">{{ $fieldInfo['edit_count'] }} edits</span>
+                        @endif
+                    </span>
+                @endforeach
+            </div>
+        </div>
+    @endif
+
+    {{-- Cross-Department Conflict Alerts (Visible to Affected Departments, Admin & Analytics Officer) --}}
+    @php
+        $viewer = auth()->user();
+        $allDateConflicts = $auditResult['conflicts'] ?? [];
+        $relevantConflicts = ($viewer && ($viewer->isAdmin() || $viewer->isAnalyticsOfficer()))
+            ? $allDateConflicts
+            : array_values(array_filter(
+                $allDateConflicts,
+                fn (array $c): bool => in_array($report->department, $c['affected_departments'] ?? [], true)
+            ));
+    @endphp
+    @if(!empty($relevantConflicts))
+        <div class="space-y-2">
+            @foreach($relevantConflicts as $conflict)
+                <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-3">
+                    <i data-lucide="alert-octagon" class="w-5 h-5 text-rose-600 shrink-0 mt-0.5"></i>
+                    <div>
+                        <div class="font-bold text-sm text-rose-700 dark:text-rose-300">{{ $conflict['title'] }}</div>
+                        <p class="mt-0.5 font-medium">{{ $conflict['message'] }}</p>
+                        @if(!empty($conflict['action']))
+                            <p class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">Action: {{ $conflict['action'] }}</p>
+                        @endif
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    @endif
+
     {{-- ═══════════════════════════════════════════════════════════════════════════════
          CLEAN CLINICAL REPORT SECTIONS (Organized & readable, NO CODE/JSON DUMPS!)
          ═══════════════════════════════════════════════════════════════════════════════ --}}
@@ -132,19 +186,19 @@
             <!-- Metric Cards -->
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
-                    <span class="text-[11px] font-bold text-slate-400 uppercase">Inside Rx</span>
+                    <span class="text-[11px] font-bold text-slate-400 uppercase">Total Prescriptions</span>
                     <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ number_format($secA['inside_rx_count'] ?? 0) }}</div>
-                    <span class="text-[10px] text-slate-400">{{ $secA['inside_items_dispensed'] ?? 0 }} items</span>
+                    <span class="text-[10px] text-slate-400">Rx / Patients</span>
                 </div>
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
                     <span class="text-[11px] font-bold text-slate-400 uppercase">Outside Rx</span>
                     <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ number_format($secA['outside_rx_count'] ?? 0) }}</div>
-                    <span class="text-[10px] text-slate-400">{{ $secA['outside_items_dispensed'] ?? 0 }} items</span>
+                    <span class="text-[10px] text-slate-400">Rx / Patients</span>
                 </div>
                 <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/40">
                     <span class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 uppercase">Total Served</span>
                     <div class="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-1">{{ number_format($secA['total_served_rx'] ?? 0) }}</div>
-                    <span class="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">{{ $secA['total_items_dispensed'] ?? 0 }} items</span>
+                    <span class="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">Total Rx / Patients</span>
                 </div>
                 <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40">
                     <span class="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 uppercase">Gross Dispensed Value</span>
@@ -232,6 +286,14 @@
                     <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-800/50">
                         <span>Did Not Present (Pharmacy lama iman)</span>
                         <strong class="font-mono text-slate-800 dark:text-slate-200">{{ $secC['did_not_present'] ?? 0 }} pts</strong>
+                    </div>
+                    <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                        <span>Long Waiting (Queue / wait delay)</span>
+                        <strong class="font-mono text-slate-800 dark:text-slate-200">{{ $secC['long_waiting'] ?? ($secC['unknown'] ?? 0) }} pts</strong>
+                    </div>
+                    <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                        <span>Other Reason</span>
+                        <strong class="font-mono text-slate-800 dark:text-slate-200">{{ $secC['other'] ?? 0 }} pts</strong>
                     </div>
                     @if(!empty($secC['other_details']))
                         <p class="text-[11px] text-slate-500 italic mt-1">Detail: {{ $secC['other_details'] }}</p>
@@ -338,6 +400,11 @@
     @elseif($report->department === 'inpatient')
         @php
             $secCensus = $report->form_data['section_a_census'] ?? [];
+            $auditChecks = $secCensus['audit_checks'] ?? [];
+            $chkPrevHandover = filter_var($auditChecks['previous_handover_verified'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $chkAdmissionsSlips = filter_var($auditChecks['admissions_slips_crosschecked'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $chkDischargeSigned = filter_var($auditChecks['discharge_summaries_signed'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $chkMortalityLogged = filter_var($auditChecks['mortality_certificates_logged'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $secFlow = $report->form_data['section_b_flow'] ?? [];
             $secMat = $report->form_data['section_c_maternity'] ?? [];
             $secDeaths = $report->form_data['section_d_deaths'] ?? [];
@@ -370,75 +437,135 @@
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                         <tr>
                             <td class="p-3 font-mono font-bold text-slate-400">[A]</td>
-                            <td class="p-3 font-bold text-slate-900 dark:text-white">Previous Admissions (Midnight Starting Census)</td>
+                            <td class="p-3 font-bold text-slate-900 dark:text-white">Previous Admissions (6:00 AM Shift Handover)</td>
                             <td class="p-3 text-center font-mono font-bold text-base text-slate-900 dark:text-white">{{ $secCensus['previous_admissions_a'] ?? 0 }}</td>
-                            <td class="p-3 text-slate-500">Verified from yesterday's closing bed count</td>
+                            <td class="p-3">
+                                @if($chkPrevHandover)
+                                    <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold">&#10003; Confirmed: Verified from yesterday's 6:00 AM handover register</span>
+                                @else
+                                    <span class="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">&#10007; Not Confirmed by Staff</span>
+                                @endif
+                            </td>
                         </tr>
                         <tr class="bg-emerald-50/40 dark:bg-emerald-950/20">
                             <td class="p-3 font-mono font-bold text-emerald-600">[+B]</td>
                             <td class="p-3 font-bold text-emerald-900 dark:text-emerald-300">Total Newly Admitted Today</td>
                             <td class="p-3 text-center font-mono font-bold text-base text-emerald-600">{{ $secCensus['newly_admitted_b'] ?? 0 }}</td>
-                            <td class="p-3 text-slate-500">Source: ER Admitted ({{ $secCensus['newly_admitted_from_er'] ?? 0 }}) + OPD Referrals ({{ $secCensus['newly_admitted_from_opd'] ?? 0 }})</td>
+                            <td class="p-3 space-y-1">
+                                <div class="text-slate-500">Source: ER Admitted ({{ $secCensus['newly_admitted_from_er'] ?? 0 }}) + OPD Referrals ({{ $secCensus['newly_admitted_from_opd'] ?? 0 }})</div>
+                                @if($chkAdmissionsSlips)
+                                    <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold">&#10003; Confirmed: Cross-checked against Emergency &amp; OPD admission slips</span>
+                                @else
+                                    <span class="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">&#10007; Not Confirmed by Staff</span>
+                                @endif
+                            </td>
                         </tr>
                         <tr class="bg-amber-50/40 dark:bg-amber-950/20">
                             <td class="p-3 font-mono font-bold text-amber-600">[-C]</td>
                             <td class="p-3 font-bold text-amber-900 dark:text-amber-300">Total Discharges Today</td>
                             <td class="p-3 text-center font-mono font-bold text-base text-amber-600">{{ $secCensus['total_discharged_c'] ?? 0 }}</td>
-                            <td class="p-3 text-slate-500">Routine Recovered: {{ $secCensus['discharged_recovered_c1'] ?? 0 }} &bull; DAMA: {{ $secCensus['discharged_dama_c2'] ?? 0 }}</td>
+                            <td class="p-3 space-y-1">
+                                <div class="text-slate-500">Routine Recovered: {{ $secCensus['discharged_recovered_c1'] ?? 0 }} &bull; <abbr title="Discharged Against Medical Advice" class="cursor-help underline decoration-dotted">DAMA</abbr>: {{ $secCensus['discharged_dama_c2'] ?? 0 }}</div>
+                                @if($chkDischargeSigned)
+                                    <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold">&#10003; Confirmed: Physician discharge summaries signed &amp; verified</span>
+                                @else
+                                    <span class="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">&#10007; Not Confirmed by Staff</span>
+                                @endif
+                            </td>
                         </tr>
-                        <tr>
-                            <td class="p-3 font-mono font-bold text-slate-400">[-D]</td>
-                            <td class="p-3 text-slate-700 dark:text-slate-300">Referred Out to Other Hospital</td>
-                            <td class="p-3 text-center font-mono text-slate-700 dark:text-slate-300">{{ $secCensus['referred_out_d'] ?? 0 }}</td>
-                            <td class="p-3 text-slate-500">Banadir Hospital or specialist referral</td>
-                        </tr>
+                        @if((int) ($secCensus['referred_out_d'] ?? 0) > 0)
+                            <tr>
+                                <td class="p-3 font-mono font-bold text-slate-400">[-D]</td>
+                                <td class="p-3 text-slate-700 dark:text-slate-300">Referred Out (Legacy Record)</td>
+                                <td class="p-3 text-center font-mono text-slate-700 dark:text-slate-300">{{ $secCensus['referred_out_d'] }}</td>
+                                <td class="p-3 text-slate-500">Historical referral record</td>
+                            </tr>
+                        @endif
                         <tr>
                             <td class="p-3 font-mono font-bold text-rose-500">[-E]</td>
                             <td class="p-3 text-slate-700 dark:text-slate-300">Inpatient Deaths</td>
                             <td class="p-3 text-center font-mono text-rose-600 font-bold">{{ $secCensus['deaths_today_e'] ?? 0 }}</td>
-                            <td class="p-3 text-slate-500">Death certificate logged</td>
+                            <td class="p-3">
+                                @if($chkMortalityLogged)
+                                    <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold">&#10003; Confirmed: Clinical death certificates completed &amp; logged</span>
+                                @else
+                                    <span class="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">&#10007; Not Confirmed by Staff</span>
+                                @endif
+                            </td>
                         </tr>
+                        @php
+                            $reportActiveBeds = max(1, (int) ($report->form_data['header']['total_active_beds'] ?? ($hospital->extra_metadata['active_beds_capacity'] ?? 60)));
+                        @endphp
                         <tr class="bg-cyan-50 dark:bg-cyan-950/40 font-bold border-t-2 border-cyan-500">
                             <td class="p-3 font-mono text-cyan-800 dark:text-cyan-200">[=F]</td>
-                            <td class="p-3 text-cyan-900 dark:text-cyan-100 uppercase tracking-wider">Current Admissions (Closing Bed Census)</td>
+                            <td class="p-3 text-cyan-900 dark:text-cyan-100 uppercase tracking-wider">Current Admissions (6:00 AM Shift Handover)</td>
                             <td class="p-3 text-center font-mono text-xl text-cyan-800 dark:text-cyan-200">{{ $secCensus['current_admissions_f'] ?? 0 }}</td>
-                            <td class="p-3 text-cyan-700 dark:text-cyan-300">BOR: {{ round((($secCensus['current_admissions_f'] ?? 0) / 60) * 100, 1) }}% on 60 Active Beds</td>
+                            <td class="p-3 text-cyan-700 dark:text-cyan-300">BOR: {{ round((($secCensus['current_admissions_f'] ?? 0) / $reportActiveBeds) * 100, 1) }}% on {{ $reportActiveBeds }} Active Beds</td>
                         </tr>
                     </tbody>
                 </table>
             </div>
         </div>
 
-        <!-- Section C: Maternity & Delivery Registry -->
+        <!-- Section C: Maternity, Labor, Newborn Delivery & OT Register -->
+        @php
+            $nvdCount = (int) ($secMat['nvd_normal_delivery'] ?? 0);
+            $csCount = (int) ($secMat['c_section_delivery'] ?? 0);
+            $genSurg = (int) ($secMat['general_surgery'] ?? 0);
+            $ophthSurg = (int) ($secMat['ophthalmology_surgery'] ?? 0);
+            $orthoSurg = (int) ($secMat['orthopedic_surgery'] ?? 0);
+            $gynOp = (int) ($secMat['gynecology_operation'] ?? 0);
+            $nbMale = (int) ($secMat['newborn_male'] ?? ($secMat['live_births_male'] ?? 0));
+            $nbFemale = (int) ($secMat['newborn_female'] ?? ($secMat['live_births_female'] ?? 0));
+            $nicuCount = (int) ($secMat['nicu_admissions'] ?? ($secMat['neonatal_icu_admissions'] ?? 0));
+            $secCDeliveries = $nvdCount + $csCount;
+            $secCOtSurgeries = $csCount + $genSurg + $ophthSurg + $orthoSurg + $gynOp;
+            $secCBirthsNicu = $nbMale + $nbFemale + $nicuCount;
+            $secCTotal = $nvdCount + $secCOtSurgeries + $secCBirthsNicu;
+        @endphp
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-4">
-            <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <h3 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                    Section C — Maternity &amp; Obstetric Delivery Register
+                    Section C — Maternity, Labor, Newborn Delivery &amp; OT Register
                 </h3>
                 <span class="text-xs font-mono font-bold text-purple-600">
-                    Total Deliveries: {{ ($secMat['nvd_normal_delivery'] ?? 0) + ($secMat['c_section_delivery'] ?? 0) }}
+                    Sum Total: {{ $secCTotal }} (Deliveries: {{ $secCDeliveries }} &bull; OT Surgeries: {{ $secCOtSurgeries }} &bull; Births &amp; NICU: {{ $secCBirthsNicu }})
                 </span>
             </div>
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center text-xs">
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-center text-xs">
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
                     <span class="text-slate-400 font-bold">Normal Delivery (NVD)</span>
-                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $secMat['nvd_normal_delivery'] ?? 0 }}</div>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $nvdCount }}</div>
                 </div>
                 <div class="p-3 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/40">
                     <span class="text-purple-700 dark:text-purple-300 font-bold">C-Section Delivery</span>
-                    <div class="text-xl font-black text-purple-700 dark:text-purple-300 mt-1">{{ $secMat['c_section_delivery'] ?? 0 }}</div>
+                    <div class="text-xl font-black text-purple-700 dark:text-purple-300 mt-1">{{ $csCount }}</div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
+                    <span class="text-slate-400 font-bold">General Surgery (OT)</span>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $genSurg }}</div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
+                    <span class="text-slate-400 font-bold">Ophthalmology Surgery (OT)</span>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $ophthSurg }}</div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
+                    <span class="text-slate-400 font-bold">Orthopedic Surgery (OT)</span>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $orthoSurg }}</div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
+                    <span class="text-slate-400 font-bold">Gynecology Operation (OT)</span>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $gynOp }}</div>
                 </div>
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
                     <span class="text-slate-400 font-bold">Live Births</span>
-                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">
-                        {{ ($secMat['live_births_male'] ?? 0) + ($secMat['live_births_female'] ?? 0) }}
-                    </div>
-                    <span class="text-[10px] text-slate-400 font-mono">{{ $secMat['live_births_male'] ?? 0 }}M / {{ $secMat['live_births_female'] ?? 0 }}F</span>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $nbMale + $nbFemale }}</div>
+                    <span class="text-[10px] text-slate-400 font-mono">{{ $nbMale }}M / {{ $nbFemale }}F</span>
                 </div>
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
                     <span class="text-slate-400 font-bold">NICU Admissions</span>
-                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $secMat['neonatal_icu_admissions'] ?? 0 }}</div>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $nicuCount }}</div>
                 </div>
             </div>
         </div>
@@ -1002,24 +1129,34 @@
         @php
             $secA = $report->form_data['section_a'] ?? [];
             $secDocs = $report->form_data['section_b_doctors'] ?? [];
-            $secNeeds = $report->form_data['section_c'] ?? [];
+            $secC = $report->form_data['section_c'] ?? [];
+            $outsideBreakdown = is_array($secA['outside_breakdown'] ?? null) ? $secA['outside_breakdown'] : [];
+            $outsideTotal = isset($secA['outside_walkins']) ? (int) $secA['outside_walkins'] : (int) ($secA['direct_lab_pharmacy_walkins'] ?? 0);
+            $bottlenecks = array_values(array_filter(is_array($secC['bottlenecks'] ?? null) ? $secC['bottlenecks'] : [], fn ($v): bool => is_string($v) && trim($v) !== ''));
+            $refundsList = array_values(array_filter(is_array($secC['refunds'] ?? null) ? $secC['refunds'] : [], fn ($r): bool => is_array($r) && (int) ($r['count'] ?? 0) > 0));
+            $refundsGrouped = [];
+            foreach ($refundsList as $ref) {
+                $dept = trim((string) ($ref['department'] ?? 'Other'));
+                $refundsGrouped[$dept]['total'] = ($refundsGrouped[$dept]['total'] ?? 0) + (int) ($ref['count'] ?? 0);
+                $refundsGrouped[$dept]['items'][] = $ref;
+            }
         @endphp
 
-        <!-- Section A: Footfall & Triage -->
+        <!-- Section A: New OPD & Outside Walk-Ins -->
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-4">
             <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div class="flex items-center space-x-2">
                     <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                     <h2 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                        Section A — Patient Registration &amp; Reception Footfall
+                        Section A — Patient Registration &amp; Outside Walk-Ins
                     </h2>
                 </div>
                 <span class="text-xs font-mono font-bold text-indigo-600">OPD Intake</span>
             </div>
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
                 <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-800/40">
-                    <span class="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 uppercase">Registered Patients</span>
+                    <span class="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 uppercase">Total Registered Patients</span>
                     <div class="text-2xl font-black text-indigo-700 dark:text-indigo-300 mt-1">{{ number_format($secA['total_footfall'] ?? 0) }}</div>
                 </div>
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
@@ -1027,21 +1164,26 @@
                     <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ number_format($secA['new_opd_registrations'] ?? 0) }}</div>
                 </div>
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
-                    <span class="text-[11px] font-bold text-slate-400 uppercase">Follow-up Visits</span>
-                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ number_format($secA['followup_opd_visits'] ?? 0) }}</div>
-                </div>
-                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
-                    <span class="text-[11px] font-bold text-slate-400 uppercase">Direct Walk-ins</span>
-                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ number_format($secA['direct_lab_pharmacy_walkins'] ?? 0) }}</div>
+                    <span class="text-[11px] font-bold text-slate-400 uppercase">Outside Walk-Ins</span>
+                    <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ number_format($outsideTotal) }}</div>
+                    @if(! empty($outsideBreakdown))
+                        <div class="flex flex-wrap justify-center gap-1 mt-2">
+                            @foreach($outsideBreakdown as $ob)
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                                    {{ $ob['category'] ?? '' }}: {{ (int) ($ob['count'] ?? 0) }}
+                                </span>
+                            @endforeach
+                        </div>
+                    @endif
                 </div>
             </div>
         </div>
 
-        <!-- Section B: Doctors Consultations -->
+        <!-- Section B: Doctors Consultations & Cancellation Reasons -->
         @if(!empty($secDocs))
             <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
                 <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                    Physician Consultation Queue
+                    Section B — Physician Consultation Queue &amp; Cancellation Reasons
                 </h3>
                 <div class="overflow-x-auto">
                     <table class="w-full text-xs text-left">
@@ -1049,20 +1191,39 @@
                             <tr>
                                 <th class="p-2.5">Doctor</th>
                                 <th class="p-2.5 text-center">Booked</th>
+                                <th class="p-2.5 text-center">Cancelled</th>
                                 <th class="p-2.5 text-center">Completed</th>
-                                <th class="p-2.5 text-center">No-Show</th>
-                                <th class="p-2.5 text-right">Completion Rate</th>
+                                <th class="p-2.5 text-center">Rate</th>
+                                <th class="p-2.5">Reason for Cancellation</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                             @foreach($secDocs as $doc)
+                                @php
+                                    $bkd = (int) ($doc['booked'] ?? 0);
+                                    $ns = (int) ($doc['noshow'] ?? 0);
+                                    $done = isset($doc['completed']) ? (int) $doc['completed'] : max(0, $bkd - $ns);
+                                @endphp
                                 <tr>
                                     <td class="p-2.5 font-bold text-slate-900 dark:text-white">{{ $doc['doctor'] ?? '—' }}</td>
-                                    <td class="p-2.5 text-center font-mono">{{ $doc['booked'] ?? 0 }}</td>
-                                    <td class="p-2.5 text-center font-mono font-bold text-emerald-600">{{ $doc['completed'] ?? 0 }}</td>
-                                    <td class="p-2.5 text-center font-mono text-slate-400">{{ $doc['noshow'] ?? 0 }}</td>
-                                    <td class="p-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
-                                        {{ round((($doc['completed'] ?? 0) / max(1, $doc['booked'] ?? 1)) * 100) }}%
+                                    <td class="p-2.5 text-center font-mono">{{ $bkd }}</td>
+                                    <td class="p-2.5 text-center font-mono text-rose-600 font-bold">{{ $ns }}</td>
+                                    <td class="p-2.5 text-center font-mono font-bold text-emerald-600">{{ $done }}</td>
+                                    <td class="p-2.5 text-center font-mono font-bold text-slate-700 dark:text-slate-300">
+                                        {{ $bkd > 0 ? round(($done / $bkd) * 100) : ($done > 0 ? 100 : 0) }}%
+                                    </td>
+                                    <td class="p-2.5">
+                                        @if(! empty($doc['cancellation_reasons']))
+                                            <div class="flex flex-wrap gap-1">
+                                                @foreach($doc['cancellation_reasons'] as $cr)
+                                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                                                        {{ (int) ($cr['count'] ?? 0) }}&times; {{ $cr['reason'] ?? '' }}
+                                                    </span>
+                                                @endforeach
+                                            </div>
+                                        @else
+                                            <span class="text-slate-400">—</span>
+                                        @endif
                                     </td>
                                 </tr>
                             @endforeach
@@ -1072,29 +1233,52 @@
             </div>
         @endif
 
-        <!-- Section C: Department Operational & Logistical Needs -->
-        @if(!empty($secNeeds))
-            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
-                <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                    <i data-lucide="clipboard-check" class="w-4 h-4 text-indigo-500"></i>
-                    <span>Section C — Front Desk Operational Observations &amp; Support Requests</span>
-                </h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    @if(!empty($secNeeds['shift_notes']))
-                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
-                            <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Shift Handover Remarks:</span>
-                            <p class="text-slate-600 dark:text-slate-400 leading-relaxed">{{ $secNeeds['shift_notes'] }}</p>
+        <!-- Section C: Operational Bottlenecks & Departmental Refunds -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-4">
+            <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                <i data-lucide="clipboard-check" class="w-4 h-4 text-indigo-500"></i>
+                <span>Section C — Operational Bottlenecks &amp; Departmental Refunds</span>
+            </h3>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60 space-y-2">
+                    <span class="font-bold text-slate-700 dark:text-slate-200 block">Operational Bottlenecks ({{ count($bottlenecks) }})</span>
+                    @if(! empty($bottlenecks))
+                        <div class="flex flex-wrap gap-1.5">
+                            @foreach($bottlenecks as $issue)
+                                <span class="px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold">
+                                    {{ $issue }}
+                                </span>
+                            @endforeach
                         </div>
+                    @else
+                        <p class="text-slate-400 italic">No bottlenecks recorded.</p>
                     @endif
-                    @if(!empty($secNeeds['equipment_needs']))
-                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
-                            <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Equipment &amp; Stationery Needs:</span>
-                            <p class="text-slate-600 dark:text-slate-400 leading-relaxed">{{ $secNeeds['equipment_needs'] }}</p>
+                </div>
+
+                <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60 space-y-2">
+                    <span class="font-bold text-slate-700 dark:text-slate-200 block">Refunds by Department ({{ collect($refundsList)->sum('count') }} Total)</span>
+                    @if(! empty($refundsGrouped))
+                        <div class="space-y-1.5">
+                            @foreach($refundsGrouped as $deptName => $group)
+                                <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                                    <div class="font-bold text-slate-900 dark:text-white">{{ $deptName }} ({{ $group['total'] }})</div>
+                                    <div class="flex flex-wrap gap-1 mt-1">
+                                        @foreach($group['items'] as $item)
+                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                                                {{ (int) ($item['count'] ?? 0) }}&times; {{ $item['reason'] ?? '' }}
+                                            </span>
+                                        @endforeach
+                                    </div>
+                                </div>
+                            @endforeach
                         </div>
+                    @else
+                        <p class="text-slate-400 italic">Zero refunds issued.</p>
                     @endif
                 </div>
             </div>
-        @endif
+        </div>
 
     @else
         <!-- Generic Clean Form Viewer (Never shows raw JSON code) -->

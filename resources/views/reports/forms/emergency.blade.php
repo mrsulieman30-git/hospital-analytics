@@ -186,6 +186,15 @@ function emergencyReportForm() {
 </script>
 
 <div x-data="emergencyReportForm()" @input.debounce.1000ms="performAutosave()" @change.debounce.1000ms="performAutosave()" class="max-w-7xl mx-auto space-y-6">
+    @include('reports.forms.partials.history-freeze-and-audit', [
+        'departmentSlug' => 'emergency',
+        'submitFormId' => 'er-submit-form',
+        'mode' => $mode,
+        'date' => $date,
+        'shift' => $shift,
+        'report' => $report ?? null,
+        'editHistory' => $editHistory ?? null,
+    ])
 
     {{-- ═══════════════════════════════════════════════════════════
          ORGANIZED TOP ACTION BAR & OPERATIONAL CONTROLS
@@ -257,6 +266,7 @@ function emergencyReportForm() {
 
                 <!-- Action Buttons: Save Draft & Save & Preview Report -->
                 <div class="flex items-center gap-1.5">
+                    @include('reports.forms.partials.shift-readiness', ['departmentSlug' => 'emergency'])
                     <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Save draft without submitting">
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span class="hidden sm:inline">Save Draft</span>
@@ -421,12 +431,7 @@ function emergencyReportForm() {
                     </div>
                     <div>
                         <span class="font-bold text-[var(--hc-text)]">REPORTING PERIOD:</span>
-                        <select x-model="shift" @change="changeShift($event.target.value)" class="paper-input ml-2 font-semibold text-xs">
-                            <option value="Morning">Morning Shift (08:00 - 14:00)</option>
-                            <option value="Afternoon">Noon Shift (14:00 - 21:00)</option>
-                            <option value="Night">Night Shift (21:00 - 08:00)</option>
-                            <option value="24-Hour Daily Summary">24-Hour Daily Summary</option>
-                        </select>
+                        <span class="ml-2 font-mono font-bold text-xs text-[var(--hc-text)]" x-text="shift"></span>
                     </div>
                     <div class="flex items-center gap-1.5">
                         <span class="font-bold text-[var(--hc-text)]">E.R SHIFT LEAD:</span>

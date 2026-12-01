@@ -12,10 +12,27 @@
                     Diagnostic Volume by Patient Source
                 </h3>
             </div>
-            <div class="text-xs font-mono text-[var(--hc-text-muted)]">
-                Ratio: <strong class="text-[var(--hc-text)] font-bold" x-text="testsPerPatientRatio + 'x tests/patient'"></strong>
+            <div class="flex items-center gap-3 text-xs font-mono text-[var(--hc-text-muted)]">
+                <template x-if="hasReceptionReport">
+                    <span class="px-2 py-0.5 rounded-full font-bold text-[11px]"
+                          :class="isOutsideWalkinConflict ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/50' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'"
+                          x-text="isOutsideWalkinConflict ? ('Reception Sync Conflict: Rec ' + receptionOutsideLab + ' vs Lab ' + walkinPts) : ('Synced with Reception Outside Lab: ' + receptionOutsideLab)"></span>
+                </template>
+                <span>Ratio: <strong class="text-[var(--hc-text)] font-bold" x-text="testsPerPatientRatio + 'x tests/patient'"></strong></span>
             </div>
         </div>
+
+        <template x-if="isOutsideWalkinConflict">
+            <div class="mb-4 p-3 rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span class="flex items-center gap-2">
+                    <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                    <span x-text="'Conflict Warning: Reception recorded ' + receptionOutsideLab + ' Outside Lab patient(s), while Laboratory has ' + walkinPts + ' entered (variance: ' + outsideWalkinVariance + '). Review or align to prevent a cross-department conflict.'"></span>
+                </span>
+                <button type="button" @click="syncWalkinFromReception(true)"
+                        class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                        x-text="'Match Reception (' + receptionOutsideLab + ')'"></button>
+            </div>
+        </template>
 
         <div class="overflow-x-auto">
             <table class="hc-table">
@@ -99,7 +116,25 @@
                             </div>
                         </td>
                         <td class="text-center">
-                            <input type="number" min="0" x-model.number="walkinPts" class="hc-input text-center font-bold text-sm w-28 mx-auto" placeholder="0">
+                            <input type="number" min="0"
+                                   :value="walkinPts"
+                                   @input="onWalkinPtsInput($event.target.value)"
+                                   :class="isOutsideWalkinConflict ? 'border-amber-500 ring-2 ring-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' : (hasReceptionReport ? 'border-emerald-500/50' : '')"
+                                   class="hc-input text-center font-bold text-sm w-28 mx-auto transition" placeholder="0">
+                            <div class="mt-1 text-[10px] font-mono leading-tight">
+                                <template x-if="hasReceptionReport && !isOutsideWalkinConflict">
+                                    <span class="text-emerald-600 dark:text-emerald-400 font-semibold" x-text="'Auto-synced with Reception (' + receptionOutsideLab + ')'"></span>
+                                </template>
+                                <template x-if="isOutsideWalkinConflict">
+                                    <span class="text-amber-700 dark:text-amber-300 font-bold inline-flex items-center gap-1">
+                                        <span x-text="'Reception: ' + receptionOutsideLab + ' (Conflict)'"></span>
+                                        <button type="button" @click="syncWalkinFromReception(true)" class="underline text-amber-800 dark:text-amber-200 cursor-pointer">Sync</button>
+                                    </span>
+                                </template>
+                                <template x-if="!hasReceptionReport">
+                                    <span class="text-[var(--hc-text-muted)]">Auto-fills once Reception submits</span>
+                                </template>
+                            </div>
                         </td>
                         <td class="text-center" rowspan="2">
                             <input type="number" min="0" x-model.number="outsideTests" class="hc-input text-center font-bold text-sm w-28 mx-auto" placeholder="0">

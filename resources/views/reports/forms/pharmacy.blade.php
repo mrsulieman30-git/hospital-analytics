@@ -7,11 +7,29 @@
     $primaryAdmin = \App\Models\User::where('email', 'muse@kaafihospitals.org')->orWhere('role', 'admin')->first();
     $displayLeadStaff = $report->lead_staff_name ?? ($isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : auth()->user()->name);
 
+    $rawPharmacyDoctors = $departmentForm?->dropdown_options['doctors'] ?? \App\Services\ReceptionCatalogService::DEFAULT_DOCTORS;
+    $normalizedPharmacyDoctors = \App\Services\ReceptionCatalogService::migrateLegacyDoctorNames(is_array($rawPharmacyDoctors) ? $rawPharmacyDoctors : \App\Services\ReceptionCatalogService::DEFAULT_DOCTORS);
+    if (! in_array('Dr. Asha', $normalizedPharmacyDoctors, true)) {
+        array_splice($normalizedPharmacyDoctors, max(0, count($normalizedPharmacyDoctors) - 1), 0, ['Dr. Asha']);
+    }
+
     $defaultPhmDoctors = array_map(function($doc) {
         return ['doctor' => $doc, 'served_rx' => 0, 'unserved_rx' => 0];
-    }, $departmentForm?->dropdown_options['doctors'] ?? [
-        'Dr. Hatem', 'Dr. Keysar', 'Dr. Kaafi', 'Dr. Muslim', 'Dr. Safiyo', 'Dr. Huruse', 'Dr. Jama', 'Other Dr.'
-    ]);
+    }, $normalizedPharmacyDoctors);
+
+    $existingPhmDoctors = $formData['section_b_doctors'] ?? null;
+    if (is_array($existingPhmDoctors) && $existingPhmDoctors !== []) {
+        $existingPhmDoctors = array_map(function ($row) {
+            if (! is_array($row)) {
+                return $row;
+            }
+            $name = (string) ($row['doctor'] ?? '');
+            $migrated = \App\Services\ReceptionCatalogService::migrateLegacyDoctorNames([$name]);
+            $row['doctor'] = $migrated[0] ?? $name;
+
+            return $row;
+        }, $existingPhmDoctors);
+    }
 @endphp
 
 <script>
@@ -64,22 +82,20 @@ function pharmacyReportForm() {
 
     // Section A: Prescriptions
     insideRx: {{ (int)($formData['section_a']['inside_rx_count'] ?? 0) }},
-    insideItems: {{ (int)($formData['section_a']['inside_items_dispensed'] ?? 0) }},
     insideNotes: {!! json_encode($formData['section_a']['inside_notes'] ?? '') !!},
     outsideRx: {{ (int)($formData['section_a']['outside_rx_count'] ?? 0) }},
-    outsideItems: {{ (int)($formData['section_a']['outside_items_dispensed'] ?? 0) }},
     outsideSources: {!! json_encode($formData['section_a']['outside_sources'] ?? ['Walk-In Local'], JSON_UNESCAPED_SLASHES) !!},
     dispensedValue: {{ (float)($formData['section_a']['total_dispensed_value'] ?? 0) }},
 
     // Section B: Doctors Breakdown
-    doctors: {!! json_encode($formData['section_b_doctors'] ?? $defaultPhmDoctors, JSON_UNESCAPED_SLASHES) !!},
+    doctors: {!! json_encode($existingPhmDoctors ?: $defaultPhmDoctors, JSON_UNESCAPED_SLASHES) !!},
 
     // Section C: Unserved Root Causes (Sababta)
     price: {{ (int)($formData['section_c_root_causes']['price'] ?? 0) }},
     stockout: {{ (int)($formData['section_c_root_causes']['stockout'] ?? 0) }},
     brandUnavailable: {{ (int)($formData['section_c_root_causes']['brand_unavailable'] ?? 0) }},
     didNotPresent: {{ (int)($formData['section_c_root_causes']['did_not_present'] ?? 0) }},
-    unknown: {{ (int)($formData['section_c_root_causes']['unknown'] ?? 0) }},
+    longWaiting: {{ (int)($formData['section_c_root_causes']['long_waiting'] ?? ($formData['section_c_root_causes']['unknown'] ?? 0)) }},
     otherReason: {{ (int)($formData['section_c_root_causes']['other'] ?? 0) }},
     otherDetails: {!! json_encode($formData['section_c_root_causes']['other_details'] ?? '') !!},
 
@@ -98,38 +114,249 @@ function pharmacyReportForm() {
     nearExpiryDrugs: {!! json_encode($formData['section_e_inventory']['near_expiry_drugs'] ?? [], JSON_UNESCAPED_SLASHES) !!},
     urgentNeeds: {!! json_encode($formData['section_e_inventory']['urgent_needs'] ?? [], JSON_UNESCAPED_SLASHES) !!},
 
-    // Dynamic Inventory Helpers & Selectable Dropdowns
-    stockoutQuickSelect: '',
-    nearExpiryQuickSelect: '',
-    addQuickStockout() {
-        if (this.stockoutQuickSelect && !this.outOfStockDrugs.includes(this.stockoutQuickSelect)) {
-            this.outOfStockDrugs.push(this.stockoutQuickSelect);
-            this.stockoutQuickSelect = '';
+    // Persistent Catalogs & Smart Fuzzy / Acronym Search
+    stockoutCatalog: {!! json_encode(array_values(array_unique(array_merge($departmentForm?->dropdown_options['stockout_drugs'] ?? [], $formData['section_e_inventory']['out_of_stock_drugs'] ?? []))), JSON_UNESCAPED_SLASHES) !!},
+    nearExpiryCatalog: {!! json_encode(array_values(array_unique(array_merge($departmentForm?->dropdown_options['near_expiry_drugs'] ?? [], $formData['section_e_inventory']['near_expiry_drugs'] ?? []))), JSON_UNESCAPED_SLASHES) !!},
+
+    levenshtein(a, b) {
+        const m = a.length, n = b.length;
+        if (m === 0) return n;
+        if (n === 0) return m;
+        const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+        for (let i = 0; i <= m; i++) dp[i][0] = i;
+        for (let j = 0; j <= n; j++) dp[0][j] = j;
+        for (let i = 1; i <= m; i++) {
+            for (let j = 1; j <= n; j++) {
+                const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+                dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+            }
+        }
+        return dp[m][n];
+    },
+
+    subsequenceScore(text, query) {
+        let ti = 0, qi = 0, bonus = 0, consecutive = 0, firstMatch = -1;
+        while (ti < text.length && qi < query.length) {
+            if (text[ti] === query[qi]) {
+                if (firstMatch === -1) firstMatch = ti;
+                const isWordStart = ti === 0 || /[\s\/\-_,().]/.test(text[ti - 1]);
+                bonus += isWordStart ? 18 : 4;
+                bonus += consecutive * 10;
+                consecutive++;
+                qi++;
+            } else {
+                consecutive = 0;
+            }
+            ti++;
+        }
+        if (qi !== query.length) return 0;
+        const spanPenalty = Math.max(0, (ti - firstMatch) - query.length) * 2;
+        return Math.max(200, 520 + bonus - spanPenalty);
+    },
+
+    scoreSingleToken(text, words, initials, q) {
+        if (!q) return 1;
+        if (text === q) return 1000;
+        if (text.startsWith(q)) return 920 - Math.min(50, text.length - q.length);
+        for (let i = 0; i < words.length; i++) {
+            if (words[i].startsWith(q)) return 850 - i * 10;
+        }
+        if (initials === q) return 820;
+        if (initials.startsWith(q) && q.length >= 2) return 760;
+        const subIdx = text.indexOf(q);
+        if (subIdx !== -1) return 700 - Math.min(80, subIdx * 2);
+
+        if (q.length >= 2 && initials.length >= q.length) {
+            const initSub = this.subsequenceScore(initials, q);
+            if (initSub > 0) return 660;
+        }
+
+        const seqScore = this.subsequenceScore(text, q);
+        if (seqScore > 0) return seqScore;
+
+        const maxDist = q.length <= 3 ? 1 : (q.length <= 6 ? 2 : 3);
+        let bestFuzzy = 0;
+        for (const w of words) {
+            if (Math.abs(w.length - q.length) > maxDist + 2) continue;
+            const d = this.levenshtein(w, q);
+            if (d <= maxDist) {
+                bestFuzzy = Math.max(bestFuzzy, 380 - d * 65 - Math.abs(w.length - q.length) * 8);
+            }
+            if (w.length > q.length) {
+                const prefixDist = this.levenshtein(w.slice(0, q.length), q);
+                if (prefixDist <= Math.min(2, maxDist)) {
+                    bestFuzzy = Math.max(bestFuzzy, 350 - prefixDist * 60);
+                }
+            }
+        }
+        return bestFuzzy;
+    },
+
+    smartDrugScore(candidate, rawQuery) {
+        const q = (rawQuery || '').trim().toLowerCase();
+        if (!q) return 1;
+        const text = String(candidate || '').toLowerCase();
+        const words = text.split(/[\s\/\-_,().]+/).filter(Boolean);
+        const initials = words.map(w => w[0]).join('');
+
+        const tokens = q.split(/\s+/).filter(Boolean);
+        if (tokens.length <= 1) {
+            return this.scoreSingleToken(text, words, initials, q);
+        }
+
+        let total = 0;
+        for (const tok of tokens) {
+            const s = this.scoreSingleToken(text, words, initials, tok);
+            if (s <= 0) return 0;
+            total += s;
+        }
+        return total / tokens.length;
+    },
+
+    smartFilterDrugs(list, rawQuery) {
+        const items = Array.isArray(list) ? list : [];
+        const q = (rawQuery || '').trim();
+        if (!q) return items;
+
+        return items
+            .map(item => ({ item, score: this.smartDrugScore(item, q) }))
+            .filter(entry => entry.score > 0)
+            .sort((a, b) => b.score - a.score || a.item.localeCompare(b.item))
+            .map(entry => entry.item);
+    },
+
+    async persistPharmacyDropdownOption(type, value) {
+        try {
+            const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+            const res = await fetch('{{ route("reports.pharmacy.dropdown-options") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': token,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({ type, value }),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data.options)) {
+                    if (type === 'stockout_drugs') this.stockoutCatalog = data.options;
+                    if (type === 'near_expiry_drugs') this.nearExpiryCatalog = data.options;
+                }
+            }
+        } catch (e) {
+            console.warn('Unable to persist pharmacy dropdown option immediately:', e);
         }
     },
+
+    capitalizeFirst(rawValue) {
+        const clean = String(rawValue || '').trim().replace(/\s+/g, ' ');
+        if (!clean) return '';
+        return clean.charAt(0).toUpperCase() + clean.slice(1);
+    },
+
+    addDrugToReportAndCatalog(type, rawValue, persistIfNew = true) {
+        const clean = this.capitalizeFirst(rawValue);
+        if (!clean) return;
+        const lower = clean.toLowerCase();
+
+        if (type === 'stockout_drugs') {
+            const existingCatalog = this.stockoutCatalog.find(d => d.toLowerCase() === lower);
+            const finalValue = existingCatalog || clean;
+            if (!existingCatalog) {
+                this.stockoutCatalog.push(finalValue);
+            }
+            if (!this.outOfStockDrugs.some(d => d.toLowerCase() === finalValue.toLowerCase())) {
+                this.outOfStockDrugs.push(finalValue);
+            }
+            if (!existingCatalog && persistIfNew) {
+                this.persistPharmacyDropdownOption('stockout_drugs', finalValue);
+            }
+        } else if (type === 'near_expiry_drugs') {
+            const existingCatalog = this.nearExpiryCatalog.find(d => d.toLowerCase() === lower);
+            const finalValue = existingCatalog || clean;
+            if (!existingCatalog) {
+                this.nearExpiryCatalog.push(finalValue);
+            }
+            if (!this.nearExpiryDrugs.some(d => d.toLowerCase() === finalValue.toLowerCase())) {
+                this.nearExpiryDrugs.push(finalValue);
+            }
+            if (!existingCatalog && persistIfNew) {
+                this.persistPharmacyDropdownOption('near_expiry_drugs', finalValue);
+            }
+        }
+        this.performAutosave();
+    },
+
+    // Custom Popup Modal State (Stockouts, Near-Expiry & Urgent Needs)
+    customEntryModal: {
+        open: false,
+        mode: 'urgent_need',
+        draft: '',
+    },
+    get customEntryTitle() {
+        if (this.customEntryModal.mode === 'stockout') return 'Add Custom Out-of-Stock Drug';
+        if (this.customEntryModal.mode === 'near_expiry') return 'Add Custom Near-Expiry Drug';
+        return 'Add Urgent Logistics Need';
+    },
+    get customEntryLabel() {
+        if (this.customEntryModal.mode === 'stockout') return 'Medication Name (saved to dropdown list for future use)';
+        if (this.customEntryModal.mode === 'near_expiry') return 'Medication Name & Expiry (saved to dropdown list for future use)';
+        return 'Item / Supply Description';
+    },
+    get customEntryPlaceholder() {
+        if (this.customEntryModal.mode === 'stockout') return 'e.g. Acetic Acid Treatment';
+        if (this.customEntryModal.mode === 'near_expiry') return 'e.g. Gentamicin 80mg Inj (Exp: 2027-01)';
+        return 'e.g. Ceftriaxone 1g IV vials — 200 pcs';
+    },
+    openCustomEntryModal(mode) {
+        this.customEntryModal.mode = mode;
+        this.customEntryModal.draft = '';
+        this.customEntryModal.open = true;
+        this.$nextTick(() => {
+            if (this.$refs.customEntryInput) this.$refs.customEntryInput.focus();
+            requestAnimationFrame(() => {
+                if (this.$refs.customEntryInput) this.$refs.customEntryInput.focus();
+            });
+            if (window.refreshIcons) window.refreshIcons();
+        });
+    },
+    closeCustomEntryModal() {
+        this.customEntryModal.open = false;
+        this.customEntryModal.draft = '';
+    },
+    saveCustomEntry() {
+        const item = this.capitalizeFirst(this.customEntryModal.draft);
+        if (!item) {
+            if (this.$refs.customEntryInput) this.$refs.customEntryInput.focus();
+            return;
+        }
+        const mode = this.customEntryModal.mode;
+        if (mode === 'stockout') {
+            this.addDrugToReportAndCatalog('stockout_drugs', item, true);
+        } else if (mode === 'near_expiry') {
+            this.addDrugToReportAndCatalog('near_expiry_drugs', item, true);
+        } else {
+            this.urgentNeeds.push(item);
+            this.performAutosave();
+        }
+        this.closeCustomEntryModal();
+    },
     addStockout() {
-        const item = prompt('Enter Custom Out-of-Stock Drug Name:');
-        if (item && !this.outOfStockDrugs.includes(item)) this.outOfStockDrugs.push(item);
+        this.openCustomEntryModal('stockout');
     },
     removeStockout(idx) {
         this.outOfStockDrugs.splice(idx, 1);
     },
-    addQuickNearExpiry() {
-        if (this.nearExpiryQuickSelect && !this.nearExpiryDrugs.includes(this.nearExpiryQuickSelect)) {
-            this.nearExpiryDrugs.push(this.nearExpiryQuickSelect);
-            this.nearExpiryQuickSelect = '';
-        }
-    },
     addNearExpiry() {
-        const item = prompt('Enter Custom Near-Expiry Drug Name & Expiry Date:');
-        if (item && !this.nearExpiryDrugs.includes(item)) this.nearExpiryDrugs.push(item);
+        this.openCustomEntryModal('near_expiry');
     },
     removeNearExpiry(idx) {
         this.nearExpiryDrugs.splice(idx, 1);
     },
     addUrgentNeed() {
-        const item = prompt('Enter Urgent Pharmacy Need:');
-        if (item) this.urgentNeeds.push(item);
+        this.openCustomEntryModal('urgent_need');
     },
     removeUrgentNeed(idx) {
         this.urgentNeeds.splice(idx, 1);
@@ -153,7 +380,12 @@ function pharmacyReportForm() {
                 const data = JSON.parse(saved);
                 if (data && typeof data === 'object') {
                     for (const k in data) {
-                        if (this[k] !== undefined) {
+                        if (k === 'unknown' && data.longWaiting === undefined) {
+                            this.longWaiting = Number(data[k]) || 0;
+                        } else if (k === 'doctors' && Array.isArray(data[k])) {
+                            const docMap = { 'dr. hatem': 'Dr. Ahmed', 'dr. safiyo': 'Dr. Abdilqafar', 'dr. safyio': 'Dr. Abdilqafar', 'dr. jama': 'Dr. M. Salih' };
+                            this.doctors = data[k].map(d => ({ ...d, doctor: docMap[String(d?.doctor || '').trim().toLowerCase()] || d.doctor }));
+                        } else if (this[k] !== undefined) {
                             this[k] = data[k];
                         }
                     }
@@ -170,17 +402,15 @@ function pharmacyReportForm() {
             this.autosaveStatus = 'saving';
             const dataToSave = {
                 insideRx: this.insideRx,
-                insideItems: this.insideItems,
                 insideNotes: this.insideNotes,
                 outsideRx: this.outsideRx,
-                outsideItems: this.outsideItems,
                 dispensedValue: this.dispensedValue,
                 doctors: this.doctors,
                 price: this.price,
                 stockout: this.stockout,
                 brandUnavailable: this.brandUnavailable,
                 didNotPresent: this.didNotPresent,
-                unknown: this.unknown,
+                longWaiting: this.longWaiting,
                 otherReason: this.otherReason,
                 otherDetails: this.otherDetails,
                 refundErrorCases: this.refundErrorCases,
@@ -234,15 +464,12 @@ function pharmacyReportForm() {
     get totalServedRx() {
         return parseInt(this.insideRx || 0) + parseInt(this.outsideRx || 0);
     },
-    get totalItemsDispensed() {
-        return parseInt(this.insideItems || 0) + parseInt(this.outsideItems || 0);
-    },
     get totalUnservedPatients() {
         return parseInt(this.price || 0) + 
                parseInt(this.stockout || 0) + 
                parseInt(this.brandUnavailable || 0) + 
                parseInt(this.didNotPresent || 0) + 
-               parseInt(this.unknown || 0) + 
+               parseInt(this.longWaiting || 0) + 
                parseInt(this.otherReason || 0);
     },
     get prescriptionFillRate() {
@@ -258,6 +485,15 @@ function pharmacyReportForm() {
 </script>
 
 <div x-data="pharmacyReportForm()" @input.debounce.1000ms="performAutosave()" @change.debounce.1000ms="performAutosave()" class="max-w-7xl mx-auto space-y-6">
+    @include('reports.forms.partials.history-freeze-and-audit', [
+        'departmentSlug' => 'pharmacy',
+        'submitFormId' => 'pharmacy-submit-form',
+        'mode' => $mode,
+        'date' => $date,
+        'shift' => $shift,
+        'report' => $report ?? null,
+        'editHistory' => $editHistory ?? null,
+    ])
 
     {{-- ═══════════════════════════════════════════════════════════
          UNIFIED SECONDARY CONTROL HEADER & OPERATIONAL TOOLBAR
@@ -325,6 +561,7 @@ function pharmacyReportForm() {
 
                 <!-- Action Buttons: Save Draft & Save & Preview Report -->
                 <div class="flex items-center gap-1.5">
+                    @include('reports.forms.partials.shift-readiness', ['departmentSlug' => 'pharmacy'])
                     <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Save progress without submitting">
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span class="hidden sm:inline">Save Draft</span>
@@ -398,10 +635,6 @@ function pharmacyReportForm() {
                     <i data-lucide="check-circle" class="w-3 h-3"></i>
                     <span x-text="totalServedRx + ' Served Rx'"></span>
                 </div>
-                <div class="hc-badge hc-badge-brand text-xs py-0.5" title="Total medication units dispensed">
-                    <i data-lucide="package" class="w-3 h-3"></i>
-                    <span x-text="totalItemsDispensed + ' Items Dispensed'"></span>
-                </div>
                 <div class="hc-badge hc-badge-warning text-xs py-0.5" title="Prescription fill rate">
                     <span class="status-dot status-dot-warning"></span>
                     <span x-text="prescriptionFillRate + '% Fill Rate'"></span>
@@ -427,12 +660,9 @@ function pharmacyReportForm() {
 
         <!-- Synchronized Form Data Payloads -->
         <input type="hidden" name="form_data[section_a][inside_rx_count]" :value="insideRx">
-        <input type="hidden" name="form_data[section_a][inside_items_dispensed]" :value="insideItems">
         <input type="hidden" name="form_data[section_a][inside_notes]" :value="insideNotes">
         <input type="hidden" name="form_data[section_a][outside_rx_count]" :value="outsideRx">
-        <input type="hidden" name="form_data[section_a][outside_items_dispensed]" :value="outsideItems">
         <input type="hidden" name="form_data[section_a][total_served_rx]" :value="totalServedRx">
-        <input type="hidden" name="form_data[section_a][total_items_dispensed]" :value="totalItemsDispensed">
         <input type="hidden" name="form_data[section_a][total_dispensed_value]" :value="dispensedValue">
         <input type="hidden" name="form_data[section_a][total_unserved_patients]" :value="totalUnservedPatients">
 
@@ -448,7 +678,7 @@ function pharmacyReportForm() {
         <input type="hidden" name="form_data[section_c_root_causes][stockout]" :value="stockout">
         <input type="hidden" name="form_data[section_c_root_causes][brand_unavailable]" :value="brandUnavailable">
         <input type="hidden" name="form_data[section_c_root_causes][did_not_present]" :value="didNotPresent">
-        <input type="hidden" name="form_data[section_c_root_causes][unknown]" :value="unknown">
+        <input type="hidden" name="form_data[section_c_root_causes][long_waiting]" :value="longWaiting">
         <input type="hidden" name="form_data[section_c_root_causes][other]" :value="otherReason">
         <input type="hidden" name="form_data[section_c_root_causes][other_details]" :value="otherDetails">
         <input type="hidden" name="form_data[section_c_root_causes][total_unserved]" :value="totalUnservedPatients">
@@ -524,12 +754,7 @@ function pharmacyReportForm() {
                     </div>
                     <div>
                         <span class="font-bold text-[var(--hc-text)]">SHIFT:</span>
-                        <select x-model="shift" @change="changeShift($event.target.value)" class="paper-input ml-2 font-semibold text-xs">
-                            <option value="Morning">Morning Shift (08:00 - 14:00)</option>
-                            <option value="Afternoon">Noon Shift (14:00 - 21:00)</option>
-                            <option value="Night">Night Shift (21:00 - 08:00)</option>
-                            <option value="Full Day">Full Day / 24-Hour Consolidated</option>
-                        </select>
+                        <span class="ml-2 font-mono font-bold text-xs text-[var(--hc-text)]" x-text="shift"></span>
                     </div>
                     <div class="flex items-center gap-1.5">
                         <span class="font-bold text-[var(--hc-text)]">DUTY PHARMACIST:</span>
@@ -554,21 +779,17 @@ function pharmacyReportForm() {
                     <thead>
                         <tr>
                             <th class="text-left" x-text="$store.app.locale === 'so' ? 'Qaybta Dawada / Isha' : 'Prescription Category / Source'">Prescription Category / Source</th>
-                            <th class="text-center w-32">Rx / Patients Count</th>
-                            <th class="text-center w-32">Items Dispensed</th>
-                            <th class="text-left">Operational Notes & Partner Sources</th>
+                            <th class="text-center w-36">Rx / Patients Count</th>
+                            <th class="text-left">Operational Notes &amp; Partner Sources</th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr>
                             <td class="font-semibold text-xs text-[var(--hc-text)]">
-                                1. Hospital Prescriptions (OPD / IPD / ER)
+                                1. Total Prescriptions (OPD / IPD / ER)
                             </td>
                             <td class="text-center">
                                 <input type="number" min="0" x-model.number="insideRx" class="paper-input text-center font-bold w-24">
-                            </td>
-                            <td class="text-center">
-                                <input type="number" min="0" x-model.number="insideItems" class="paper-input text-center font-bold w-24">
                             </td>
                             <td>
                                 <input type="text" x-model="insideNotes" placeholder="e.g. Ward 2 bulk order included" class="paper-input w-full text-xs">
@@ -581,11 +802,8 @@ function pharmacyReportForm() {
                             <td class="text-center">
                                 <input type="number" min="0" x-model.number="outsideRx" class="paper-input text-center font-bold w-24">
                             </td>
-                            <td class="text-center">
-                                <input type="number" min="0" x-model.number="outsideItems" class="paper-input text-center font-bold w-24">
-                            </td>
                             <td class="text-xs text-[var(--hc-text-muted)]">
-                                Direct retail & external clinics
+                                Direct retail &amp; external clinics
                             </td>
                         </tr>
                     </tbody>
@@ -593,7 +811,6 @@ function pharmacyReportForm() {
                         <tr class="bg-[var(--hc-surface-alt)] font-bold text-xs">
                             <td class="text-[var(--hc-text)] uppercase" x-text="$store.app.locale === 'so' ? 'WADARTA DAAWOOYINKA LA BIXIYAY' : 'TOTAL SERVED PRESCRIPTIONS'">TOTAL SERVED PRESCRIPTIONS</td>
                             <td class="text-center font-mono text-sm text-[var(--color-primary)]" x-text="totalServedRx"></td>
-                            <td class="text-center font-mono text-sm text-[var(--color-primary)]" x-text="totalItemsDispensed"></td>
                             <td class="text-xs font-mono text-[var(--hc-text)]">
                                 Est. Value: $<input type="number" step="0.01" min="0" x-model.number="dispensedValue" class="paper-input w-28 text-right font-bold inline ml-1">
                             </td>
@@ -626,10 +843,10 @@ function pharmacyReportForm() {
                             <tr>
                                 <td class="font-medium text-xs text-[var(--hc-text)]" x-text="doc.doctor"></td>
                                 <td class="text-center">
-                                    <input type="number" min="0" x-model.number="doc.served_rx" class="paper-input text-center font-bold w-20">
+                                    <input type="number" min="0" x-model.number="doc.served_rx" :data-audit-key="'form_data.section_b_doctors.' + idx + '.served_rx'" class="paper-input text-center font-bold w-20">
                                 </td>
                                 <td class="text-center">
-                                    <input type="number" min="0" x-model.number="doc.unserved_rx" class="paper-input text-center font-bold w-20">
+                                    <input type="number" min="0" x-model.number="doc.unserved_rx" :data-audit-key="'form_data.section_b_doctors.' + idx + '.unserved_rx'" class="paper-input text-center font-bold w-20">
                                 </td>
                                 <td class="text-center font-mono text-xs font-semibold text-[var(--hc-text)]"
                                     x-text="parseInt(doc.served_rx || 0) + parseInt(doc.unserved_rx || 0)"></td>
@@ -673,9 +890,9 @@ function pharmacyReportForm() {
                         <input type="number" min="0" x-model.number="didNotPresent" class="paper-input w-full text-center font-bold">
                     </div>
                     <div class="p-2.5 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)]">
-                        <span class="text-[11px] font-bold block text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? '5. Aan La Aqoon' : '5. Unknown Reason'">5. Unknown Reason</span>
-                        <div class="text-[10px] text-[var(--hc-text-muted)] mb-1" x-text="$store.app.locale === 'so' ? 'Lama cayimin' : 'Unspecified'">Unspecified</div>
-                        <input type="number" min="0" x-model.number="unknown" class="paper-input w-full text-center font-bold">
+                        <span class="text-[11px] font-bold block text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? '5. Sugitaan Dheer' : '5. Long Waiting'">5. Long Waiting</span>
+                        <div class="text-[10px] text-[var(--hc-text-muted)] mb-1" x-text="$store.app.locale === 'so' ? 'Waqtiga sugitaanka' : 'Queue / wait delay'">Queue / wait delay</div>
+                        <input type="number" min="0" x-model.number="longWaiting" class="paper-input w-full text-center font-bold">
                     </div>
                     <div class="p-2.5 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)]">
                         <span class="text-[11px] font-bold block text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? '6. Sabab Kale' : '6. Other Reason'">6. Other Reason</span>
@@ -749,12 +966,12 @@ function pharmacyReportForm() {
                             <button type="button" @click="addStockout()" class="btn btn-ghost btn-xs text-[10px]" title="Type custom drug">+ Custom</button>
                         </div>
                         <div class="mb-2">
-                            <select x-model="stockoutQuickSelect" @change="addQuickStockout()" class="hc-input hc-select text-[11px] w-full py-1">
-                                <option value="">+ Select Out-of-Stock Drug...</option>
-                                @foreach(($departmentForm?->dropdown_options['stockout_drugs'] ?? []) as $stockoutDrug)
-                                    <option value="{{ $stockoutDrug }}">{{ $stockoutDrug }}</option>
-                                @endforeach
-                            </select>
+                            @include('reports.forms.partials.pharmacy-drug-picker', [
+                                'catalogVar' => 'stockoutCatalog',
+                                'selectedVar' => 'outOfStockDrugs',
+                                'optionType' => 'stockout_drugs',
+                                'placeholder' => '+ Select Out-of-Stock Drug...',
+                            ])
                         </div>
                         <div class="space-y-1">
                             <template x-for="(drug, idx) in outOfStockDrugs" :key="'out-item-'+idx">
@@ -773,12 +990,12 @@ function pharmacyReportForm() {
                             <button type="button" @click="addNearExpiry()" class="btn btn-ghost btn-xs text-[10px]" title="Type custom drug">+ Custom</button>
                         </div>
                         <div class="mb-2">
-                            <select x-model="nearExpiryQuickSelect" @change="addQuickNearExpiry()" class="hc-input hc-select text-[11px] w-full py-1">
-                                <option value="">+ Select Near-Expiry Drug...</option>
-                                @foreach(($departmentForm?->dropdown_options['near_expiry_drugs'] ?? []) as $nearDrug)
-                                    <option value="{{ $nearDrug }}">{{ $nearDrug }}</option>
-                                @endforeach
-                            </select>
+                            @include('reports.forms.partials.pharmacy-drug-picker', [
+                                'catalogVar' => 'nearExpiryCatalog',
+                                'selectedVar' => 'nearExpiryDrugs',
+                                'optionType' => 'near_expiry_drugs',
+                                'placeholder' => '+ Select Near-Expiry Drug...',
+                            ])
                         </div>
                         <div class="space-y-1">
                             <template x-for="(drug, idx) in nearExpiryDrugs" :key="'near-item-'+idx">
@@ -871,33 +1088,23 @@ function pharmacyReportForm() {
                     <h3 class="text-sm font-bold text-[var(--hc-text)]">Daily Prescription Volume &amp; Dispensing Summary</h3>
                 </div>
                 <div class="text-xs text-[var(--hc-text-muted)] font-mono">
-                    Total Items: <strong class="text-[var(--hc-text)]" x-text="totalItemsDispensed"></strong>
+                    Total Served Rx: <strong class="text-[var(--hc-text)]" x-text="totalServedRx"></strong>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <!-- Inside Rx Card -->
+                <!-- Total Prescriptions (Internal) Card -->
                 <div class="p-4 rounded-md border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] space-y-3">
                     <div class="flex items-center justify-between">
-                        <span class="font-bold text-xs text-[var(--hc-text)]">1. Inside Prescriptions (OPD / IPD / ER)</span>
+                        <span class="font-bold text-xs text-[var(--hc-text)]">1. Total Prescriptions (OPD / IPD / ER)</span>
                         <span class="status-dot status-dot-brand"></span>
                     </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="hc-label">Rx Count</label>
-                            <div class="flex items-center gap-1">
-                                <button type="button" @click="insideRx = Math.max(0, parseInt(insideRx || 0) - 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">-</button>
-                                <input type="number" min="0" x-model.number="insideRx" class="hc-input text-center font-bold text-sm w-20">
-                                <button type="button" @click="insideRx = parseInt(insideRx || 0) + 1" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">+</button>
-                            </div>
-                        </div>
-                        <div>
-                            <label class="hc-label">Items Dispensed</label>
-                            <div class="flex items-center gap-1">
-                                <button type="button" @click="insideItems = Math.max(0, parseInt(insideItems || 0) - 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">-</button>
-                                <input type="number" min="0" x-model.number="insideItems" class="hc-input text-center font-bold text-sm w-20">
-                                <button type="button" @click="insideItems = parseInt(insideItems || 0) + 1" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">+</button>
-                            </div>
+                    <div>
+                        <label class="hc-label">Rx / Patients Count</label>
+                        <div class="flex items-center gap-1">
+                            <button type="button" @click="insideRx = Math.max(0, parseInt(insideRx || 0) - 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">-</button>
+                            <input type="number" min="0" x-model.number="insideRx" class="hc-input text-center font-bold text-sm w-24">
+                            <button type="button" @click="insideRx = parseInt(insideRx || 0) + 1" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">+</button>
                         </div>
                     </div>
                     <div>
@@ -912,22 +1119,12 @@ function pharmacyReportForm() {
                         <span class="font-bold text-xs text-[var(--hc-text)]">2. Outside Prescriptions (Community / Walk-In)</span>
                         <span class="status-dot status-dot-success"></span>
                     </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="hc-label">Rx Count</label>
-                            <div class="flex items-center gap-1">
-                                <button type="button" @click="outsideRx = Math.max(0, parseInt(outsideRx || 0) - 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">-</button>
-                                <input type="number" min="0" x-model.number="outsideRx" class="hc-input text-center font-bold text-sm w-20">
-                                <button type="button" @click="outsideRx = parseInt(outsideRx || 0) + 1" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">+</button>
-                            </div>
-                        </div>
-                        <div>
-                            <label class="hc-label">Items Dispensed</label>
-                            <div class="flex items-center gap-1">
-                                <button type="button" @click="outsideItems = Math.max(0, parseInt(outsideItems || 0) - 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">-</button>
-                                <input type="number" min="0" x-model.number="outsideItems" class="hc-input text-center font-bold text-sm w-20">
-                                <button type="button" @click="outsideItems = parseInt(outsideItems || 0) + 1" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">+</button>
-                            </div>
+                    <div>
+                        <label class="hc-label">Rx / Patients Count</label>
+                        <div class="flex items-center gap-1">
+                            <button type="button" @click="outsideRx = Math.max(0, parseInt(outsideRx || 0) - 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">-</button>
+                            <input type="number" min="0" x-model.number="outsideRx" class="hc-input text-center font-bold text-sm w-24">
+                            <button type="button" @click="outsideRx = parseInt(outsideRx || 0) + 1" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white transition">+</button>
                         </div>
                     </div>
                     <div>
@@ -1032,12 +1229,12 @@ function pharmacyReportForm() {
                 </div>
 
                 <div class="p-3 rounded-md border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] space-y-1.5 text-center">
-                    <span class="text-xs font-bold block text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? '5. Aan La Aqoon' : '5. Unknown Reason'">5. Unknown Reason</span>
-                    <span class="text-[10px] text-[var(--hc-text-muted)] block" x-text="$store.app.locale === 'so' ? 'Lama cayimin' : 'Unspecified'">Unspecified</span>
+                    <span class="text-xs font-bold block text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? '5. Sugitaan Dheer' : '5. Long Waiting'">5. Long Waiting</span>
+                    <span class="text-[10px] text-[var(--hc-text-muted)] block" x-text="$store.app.locale === 'so' ? 'Waqtiga sugitaanka' : 'Queue / wait delay'">Queue / wait delay</span>
                     <div class="flex items-center justify-center gap-1 mt-1">
-                        <button type="button" @click="unknown = Math.max(0, parseInt(unknown || 0) - 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="unknown" class="hc-input text-center font-bold text-xs w-12 py-0.5">
-                        <button type="button" @click="unknown = parseInt(unknown || 0) + 1" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
+                        <button type="button" @click="longWaiting = Math.max(0, parseInt(longWaiting || 0) - 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
+                        <input type="number" min="0" x-model.number="longWaiting" class="hc-input text-center font-bold text-xs w-12 py-0.5">
+                        <button type="button" @click="longWaiting = parseInt(longWaiting || 0) + 1" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
                     </div>
                 </div>
 
@@ -1147,12 +1344,12 @@ function pharmacyReportForm() {
                         <button type="button" @click="addStockout()" class="btn btn-ghost btn-xs text-[10px]" title="Type custom drug">+ Custom</button>
                     </div>
                     <div>
-                        <select x-model="stockoutQuickSelect" @change="addQuickStockout()" class="hc-input hc-select text-[11px] w-full py-1">
-                            <option value="">+ Select Out-of-Stock Drug...</option>
-                            @foreach(($departmentForm?->dropdown_options['stockout_drugs'] ?? []) as $stockoutDrug)
-                                <option value="{{ $stockoutDrug }}">{{ $stockoutDrug }}</option>
-                            @endforeach
-                        </select>
+                        @include('reports.forms.partials.pharmacy-drug-picker', [
+                            'catalogVar' => 'stockoutCatalog',
+                            'selectedVar' => 'outOfStockDrugs',
+                            'optionType' => 'stockout_drugs',
+                            'placeholder' => '+ Select Out-of-Stock Drug...',
+                        ])
                     </div>
                     <div class="space-y-1">
                         <template x-for="(drug, idx) in outOfStockDrugs" :key="'guided-out-'+idx">
@@ -1172,12 +1369,12 @@ function pharmacyReportForm() {
                         <button type="button" @click="addNearExpiry()" class="btn btn-ghost btn-xs text-[10px]" title="Type custom drug">+ Custom</button>
                     </div>
                     <div>
-                        <select x-model="nearExpiryQuickSelect" @change="addQuickNearExpiry()" class="hc-input hc-select text-[11px] w-full py-1">
-                            <option value="">+ Select Near-Expiry Drug...</option>
-                            @foreach(($departmentForm?->dropdown_options['near_expiry_drugs'] ?? []) as $nearDrug)
-                                <option value="{{ $nearDrug }}">{{ $nearDrug }}</option>
-                            @endforeach
-                        </select>
+                        @include('reports.forms.partials.pharmacy-drug-picker', [
+                            'catalogVar' => 'nearExpiryCatalog',
+                            'selectedVar' => 'nearExpiryDrugs',
+                            'optionType' => 'near_expiry_drugs',
+                            'placeholder' => '+ Select Near-Expiry Drug...',
+                        ])
                     </div>
                     <div class="space-y-1">
                         <template x-for="(drug, idx) in nearExpiryDrugs" :key="'guided-near-'+idx">
@@ -1297,14 +1494,10 @@ function pharmacyReportForm() {
                                 <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION A: PRESCRIPTION VOLUME &amp; DISPENSARY</span>
                                 <span class="font-mono text-xs font-bold text-[var(--color-primary)]" x-text="'Fill Rate: ' + prescriptionFillRate + '%'"></span>
                             </div>
-                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)]">
                                     <span class="text-[10px] text-[var(--hc-text-muted)] block">Total Served Rx</span>
                                     <span class="font-bold text-sm font-mono text-[var(--hc-success)]" x-text="totalServedRx"></span>
-                                </div>
-                                <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)]">
-                                    <span class="text-[10px] text-[var(--hc-text-muted)] block">Items Dispensed</span>
-                                    <span class="font-bold text-sm font-mono text-[var(--hc-text)]" x-text="totalItemsDispensed"></span>
                                 </div>
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)]">
                                     <span class="text-[10px] text-[var(--hc-text-muted)] block">Dispensed Value</span>
@@ -1356,6 +1549,14 @@ function pharmacyReportForm() {
                                         <span>Did Not Present:</span>
                                         <span class="font-bold font-mono" x-text="didNotPresent"></span>
                                     </div>
+                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between">
+                                        <span>Long Waiting:</span>
+                                        <span class="font-bold font-mono" x-text="longWaiting"></span>
+                                    </div>
+                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between">
+                                        <span>Other Reason:</span>
+                                        <span class="font-bold font-mono" x-text="otherReason"></span>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1406,6 +1607,56 @@ function pharmacyReportForm() {
                 </div>
             </div>
 
+        </div>
+    </div>
+
+    {{-- ═══════════════════════════════════════════════════════════
+         CUSTOM ENTRY POPUP MODAL (Stockouts, Near-Expiry & Urgent Needs)
+         ═══════════════════════════════════════════════════════════ --}}
+    <div x-show="customEntryModal.open" x-cloak
+         @keydown.escape.window="if (customEntryModal.open) closeCustomEntryModal()"
+         class="no-print fixed inset-0 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 z-50 text-left"
+         x-transition:enter="transition ease-out duration-150"
+         x-transition:enter-start="opacity-0 scale-95"
+         x-transition:enter-end="opacity-100 scale-100">
+        <div @click.away="closeCustomEntryModal()"
+             class="bg-[var(--hc-surface)] rounded-xl max-w-md w-full border border-[var(--hc-border)] shadow-2xl overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-[var(--hc-border)] flex items-center justify-between bg-[var(--hc-surface-alt)]">
+                <div class="flex items-center gap-2">
+                    <span class="w-7 h-7 rounded-lg bg-[var(--color-primary)] text-white flex items-center justify-center shrink-0">
+                        <i data-lucide="package-plus" class="w-4 h-4"></i>
+                    </span>
+                    <h3 class="text-sm font-bold text-[var(--hc-text)]" x-text="customEntryTitle">Add Item</h3>
+                </div>
+                <button type="button" @click="closeCustomEntryModal()" class="btn btn-ghost btn-xs text-[var(--hc-text-muted)]" title="Close">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <form @submit.prevent="saveCustomEntry()" class="p-5 space-y-4">
+                <div>
+                    <label for="custom-entry-input" class="hc-label" x-text="customEntryLabel"></label>
+                    <input id="custom-entry-input"
+                           x-ref="customEntryInput"
+                           type="text"
+                           x-model="customEntryModal.draft"
+                           @keydown.enter.prevent="saveCustomEntry()"
+                           :placeholder="customEntryPlaceholder"
+                           autocomplete="off"
+                           class="hc-input">
+                    <p class="mt-1.5 text-[11px] text-[var(--hc-text-muted)]">
+                        Ready to type &bull; Press <kbd class="px-1 py-0.5 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] font-mono text-[10px]">Enter</kbd> to save immediately or <kbd class="px-1 py-0.5 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] font-mono text-[10px]">Esc</kbd> to cancel.
+                    </p>
+                </div>
+
+                <div class="flex items-center justify-end gap-2 pt-2 border-t border-[var(--hc-border)]">
+                    <button type="button" @click="closeCustomEntryModal()" class="btn btn-secondary btn-sm">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm font-bold">
+                        <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                        <span>Save &amp; Add</span>
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

@@ -112,7 +112,15 @@
                 Governance, Submission Cutoff & Currency
             </h3>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                <div>
+                    <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Active Inpatient Bed Capacity</label>
+                    <input type="number" min="1" max="10000" name="active_beds_capacity"
+                           value="{{ old('active_beds_capacity', $hospital->extra_metadata['active_beds_capacity'] ?? 60) }}" required
+                           class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-mono font-bold">
+                    <span class="text-[10px] text-slate-400">Used for Bed Occupancy Rate (BOR) across dashboards &amp; reports</span>
+                </div>
+
                 <div>
                     <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Daily Submission Cutoff Time</label>
                     <input type="text" name="submission_deadline" value="{{ old('submission_deadline', $hospital->submission_deadline) }}" required placeholder="08:30"
@@ -136,11 +144,44 @@
 
         <div class="pt-4 flex justify-end">
             <button type="submit" 
-                    class="px-5 py-2.5 rounded-xl font-bold text-xs bg-brand-primary text-white shadow-md hover:opacity-90 transition">
-                Save & Apply Hospital Branding
+                    class="px-5 py-2.5 rounded-xl font-bold text-xs bg-brand-primary text-white shadow-md hover:opacity-90 transition cursor-pointer">
+                Save & Apply Hospital Settings
             </button>
         </div>
     </form>
+
+    <!-- Departments Overview & Quick Configuration -->
+    @if(isset($departments) && $departments->isNotEmpty())
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div>
+                <h3 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">Hospital Departments &amp; Capacity</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Configure department names, active status, shifts, and option lists.</p>
+            </div>
+            <a href="{{ route('settings.forms.index') }}" class="text-xs font-bold text-brand-primary hover:underline">Manage All Departments &rarr;</a>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            @foreach($departments as $dept)
+                <a href="{{ route('settings.forms.edit', $dept) }}"
+                   class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-brand-primary/50 transition flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="font-bold text-slate-900 dark:text-white truncate">{{ $dept->name_en }}</div>
+                        <div class="text-[11px] font-mono text-slate-400">
+                            {{ $dept->form_code }}
+                            @if($dept->slug === 'inpatient')
+                                &bull; {{ $hospital->extra_metadata['active_beds_capacity'] ?? 60 }} Beds
+                            @endif
+                        </div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 {{ $dept->is_active ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-slate-200 dark:bg-slate-700 text-slate-500' }}">
+                        {{ $dept->is_active ? 'Active' : 'Inactive' }}
+                    </span>
+                </a>
+            @endforeach
+        </div>
+    </div>
+    @endif
 
 </div>
 @endsection
