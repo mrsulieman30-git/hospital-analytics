@@ -848,6 +848,11 @@
                         <td>Pediatric emergency resuscitation protocol</td>
                     </tr>
                     <tr>
+                        <td>Pediatric / Adolescent Patients (5 - 17 Years)</td>
+                        <td style="text-align: center; font-weight: bold;">{{ $secB['age_5_17'] ?? 0 }}</td>
+                        <td>School-age injury, trauma &amp; acute presentations</td>
+                    </tr>
+                    <tr>
                         <td>Adult Patients (18 - 59 Years)</td>
                         <td style="text-align: center;">{{ $secB['age_18_59'] ?? 0 }}</td>
                         <td>Productive age bracket medical &amp; trauma load</td>

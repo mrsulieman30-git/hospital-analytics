@@ -1981,4 +1981,100 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertHeader('Content-Type', 'application/pdf');
         $this->assertTrue(str_starts_with((string) $pdfRes->getContent(), '%PDF-'));
     }
+
+    public function test_emergency_demographics_dispositions_reconciliation_and_views_are_consistent(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $erDate = now()->subDays(16)->toDateString();
+        DailyReport::whereDate('report_date', $erDate)->delete();
+
+        // Create IPD report with 3 ER admissions to test ER-side conflict alert
+        DailyReport::create([
+            'department' => 'inpatient',
+            'report_date' => $erDate,
+            'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-IPD-03',
+            'lead_staff_name' => $admin->name,
+            'status' => 'submitted',
+            'created_by' => $admin->id,
+            'submitted_by' => $admin->id,
+            'submitted_at' => now(),
+            'form_data' => [
+                'section_a_census' => [
+                    'previous_admissions_a' => 10,
+                    'newly_admitted_from_er' => 3,
+                    'newly_admitted_from_opd' => 1,
+                    'newly_admitted_b' => 4,
+                    'total_discharged_c' => 2,
+                    'deaths_today_e' => 0,
+                    'current_admissions_f' => 12,
+                ],
+                'section_c_maternity' => [],
+            ],
+        ]);
+
+        // Emergency create form renders upgraded Section B, disposition tally, and zero dead legacy variables
+        $createRes = $this->actingAs($admin)
+            ->get(route('reports.create', ['department' => 'emergency', 'date' => $erDate]));
+        $createRes->assertOk()
+            ->assertSee('B1. Gender Split')
+            ->assertSee('B2. Patient Age Brackets')
+            ->assertSee('TOTAL DISPOSITIONS (+ In-ER Deaths)')
+            ->assertDontSee('under5Count')
+            ->assertDontSee('triageRed')
+            ->assertDontSee('dischargedHome');
+
+        // Submit ER report with 5 ER->IPD admissions (conflicts with IPD 3) and complete Section B
+        $this->actingAs($admin)->post(route('reports.store'), [
+            'department' => 'emergency',
+            'form_code' => 'ANL-ERD-02',
+            'report_date' => $erDate,
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'emergency_cases_acute' => 12,
+                    'opd_cases_seen_in_er' => 5,
+                    'followup_cases' => 3,
+                    'total_er_cases' => 20,
+                    'disposition_admitted_ipd' => 5,
+                    'disposition_obs_ward' => 2,
+                    'disposition_discharged_stable' => 11,
+                    'disposition_referred_out' => 1,
+                    'disposition_lama' => 1,
+                ],
+                'section_b_demographics' => [
+                    'male_count' => 11,
+                    'female_count' => 9,
+                    'under_5' => 4,
+                    'age_5_17' => 3,
+                    'age_18_59' => 10,
+                    'age_60_plus' => 3,
+                ],
+                'section_e_mortality' => [
+                    'doa_count' => 1,
+                    'died_in_er_count' => 0,
+                ],
+            ],
+        ])->assertRedirect();
+
+        $erReport = DailyReport::where('department', 'emergency')->whereDate('report_date', $erDate)->firstOrFail();
+
+        // Detail view shows real Gender & all 4 Age Brackets cleanly without dead Section C/D
+        $this->actingAs($admin)->get(route('reports.show', $erReport))
+            ->assertOk()
+            ->assertSee('11 M / 9 F')
+            ->assertSee('5–17 Yrs')
+            ->assertDontSee('Emergency Clinical Procedures Log');
+
+        // Print view includes 5–17 Yrs age bracket
+        $this->actingAs($admin)->get(route('reports.print', $erReport))
+            ->assertOk()
+            ->assertSee('Pediatric / Adolescent Patients (5 - 17 Years)');
+
+        // Edit view displays ER <-> IPD cross-department conflict alert
+        $this->actingAs($admin)->get(route('reports.edit', $erReport))
+            ->assertOk()
+            ->assertSee('E.R to Inpatient (IPD) Transfer Count Conflict');
+    }
 }

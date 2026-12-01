@@ -73,13 +73,22 @@ class AnalyticsKpiService
         // 2. Emergency (E.R) KPIs
         $totalErCases = 0;
         $totalErAdmittedToIpd = 0;
+        $totalErObsWard = 0;
+        $totalErLama = 0;
+        $totalErUnder5 = 0;
+        $totalErGeriatric = 0;
         $totalInErDeaths = 0;
         $totalErDoa = 0;
 
         foreach ($erReports as $r) {
             $secA = $r->form_data['section_a'] ?? [];
+            $secB = $r->form_data['section_b_demographics'] ?? [];
             $totalErCases += (int) ($secA['total_er_cases'] ?? 0);
             $totalErAdmittedToIpd += (int) ($secA['disposition_admitted_ipd'] ?? 0);
+            $totalErObsWard += (int) ($secA['disposition_obs_ward'] ?? 0);
+            $totalErLama += (int) ($secA['disposition_lama'] ?? 0);
+            $totalErUnder5 += (int) ($secB['under_5'] ?? 0);
+            $totalErGeriatric += (int) ($secB['age_60_plus'] ?? 0);
 
             $secE = $r->form_data['section_e_mortality'] ?? [];
             $totalInErDeaths += (int) ($secE['died_in_er_count'] ?? 0);
@@ -87,6 +96,7 @@ class AnalyticsKpiService
         }
 
         $erConversionRate = $totalErCases > 0 ? round(($totalErAdmittedToIpd / $totalErCases) * 100, 1) : 0;
+        $erLamaRate = $totalErCases > 0 ? round(($totalErLama / $totalErCases) * 100, 1) : 0;
         $trueErMortalityRate = $totalErCases > 0 ? round(($totalInErDeaths / $totalErCases) * 100, 2) : 0;
 
         // 3. Inpatient (I.P) KPIs
@@ -367,6 +377,11 @@ class AnalyticsKpiService
             'emergency' => [
                 'total_er_cases' => $totalErCases,
                 'admitted_to_ipd' => $totalErAdmittedToIpd,
+                'obs_ward_count' => $totalErObsWard,
+                'lama_count' => $totalErLama,
+                'lama_rate_percent' => $erLamaRate,
+                'under_5_count' => $totalErUnder5,
+                'geriatric_60plus_count' => $totalErGeriatric,
                 'conversion_rate_percent' => $erConversionRate,
                 'died_in_er_count' => $totalInErDeaths,
                 'true_in_er_mortality_rate' => $trueErMortalityRate,

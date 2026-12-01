@@ -6,6 +6,8 @@
     $isStealth = auth()->check() && (auth()->user()->isStealthSuperAdmin() || auth()->user()->is_stealth || auth()->user()->role === 'superadmin');
     $primaryAdmin = \App\Models\User::where('email', 'muse@kaafihospitals.org')->orWhere('role', 'admin')->first();
     $displayLeadStaff = $report->lead_staff_name ?? ($isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : auth()->user()->name);
+    $hasIpdReport = ! empty($crossDeptSync['has_ipd_report']);
+    $ipdFromErHint = (int) ($crossDeptSync['ipd_from_er'] ?? 0);
 @endphp
 
 <script>
@@ -15,6 +17,10 @@ function emergencyReportForm() {
         reportDate: '{{ $date }}',
         shift: '{{ $shift }}',
         erLead: {!! json_encode($displayLeadStaff) !!},
+        hasIpdReport: {{ $hasIpdReport ? 'true' : 'false' }},
+        ipdFromErHint: {{ $ipdFromErHint }},
+        erErrorField: '',
+        erErrorMessage: '',
 
     // Calendar Navigation Methods
     navigateToDate(targetDate) {
@@ -69,22 +75,22 @@ function emergencyReportForm() {
     lama: {{ (int)($formData['section_a']['disposition_lama'] ?? 0) }},
 
     // Section B: Demographics
-    maleCount: {{ (int)($formData['section_b_demographics']['male_count'] ?? 0) }},
-    femaleCount: {{ (int)($formData['section_b_demographics']['female_count'] ?? 0) }},
-    under5: {{ (int)($formData['section_b_demographics']['under_5'] ?? 0) }},
-    age5to17: {{ (int)($formData['section_b_demographics']['age_5_17'] ?? 0) }},
-    age18to59: {{ (int)($formData['section_b_demographics']['age_18_59'] ?? 0) }},
-    age60plus: {{ (int)($formData['section_b_demographics']['age_60_plus'] ?? 0) }},
+    maleCount: {{ max(0, (int)($formData['section_b_demographics']['male_count'] ?? 0)) }},
+    femaleCount: {{ max(0, (int)($formData['section_b_demographics']['female_count'] ?? 0)) }},
+    under5: {{ max(0, (int)($formData['section_b_demographics']['under_5'] ?? 0)) }},
+    age5to17: {{ max(0, (int)($formData['section_b_demographics']['age_5_17'] ?? 0)) }},
+    age18to59: {{ max(0, (int)($formData['section_b_demographics']['age_18_59'] ?? 0)) }},
+    age60plus: {{ max(0, (int)($formData['section_b_demographics']['age_60_plus'] ?? 0)) }},
 
     // Section E: Mortality Register
-    doaCount: {{ (int)($formData['section_e_mortality']['doa_count'] ?? 0) }},
-    diedInErCount: {{ (int)($formData['section_e_mortality']['died_in_er_count'] ?? 0) }},
+    doaCount: {{ max(0, (int)($formData['section_e_mortality']['doa_count'] ?? 0)) }},
+    diedInErCount: {{ max(0, (int)($formData['section_e_mortality']['died_in_er_count'] ?? 0)) }},
 
     // Autosave State & Methods
     openA4Preview: false,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
-    autosaveKey: 'kfh_autosave_emergency_{{ $date }}',
+    autosaveKey: 'kfh_autosave_emergency_v2_{{ $date }}',
 
     init() {
         this.restoreAutosave();
@@ -97,11 +103,18 @@ function emergencyReportForm() {
             if (saved) {
                 const data = JSON.parse(saved);
                 if (data && typeof data === 'object') {
-                    for (const k in data) {
-                        if (this[k] !== undefined) {
-                            this[k] = data[k];
+                    const numericKeys = [
+                        'acuteCases', 'opdInEr', 'followUp',
+                        'admittedToIpd', 'obsWard', 'dischargedStable', 'referredOut', 'lama',
+                        'maleCount', 'femaleCount', 'under5', 'age5to17', 'age18to59', 'age60plus',
+                        'doaCount', 'diedInErCount'
+                    ];
+                    numericKeys.forEach(k => {
+                        if (data[k] !== undefined) {
+                            this[k] = Math.max(0, parseInt(data[k], 10) || 0);
                         }
-                    }
+                    });
+                    if (data.shift) this.shift = data.shift;
                     this.lastAutosavedAt = 'Restored';
                     this.autosaveStatus = 'saved';
                 }
@@ -117,21 +130,19 @@ function emergencyReportForm() {
                 acuteCases: this.acuteCases,
                 opdInEr: this.opdInEr,
                 followUp: this.followUp,
+                admittedToIpd: this.admittedToIpd,
+                obsWard: this.obsWard,
+                dischargedStable: this.dischargedStable,
+                referredOut: this.referredOut,
+                lama: this.lama,
                 maleCount: this.maleCount,
                 femaleCount: this.femaleCount,
-                under5Count: this.under5Count,
-                above5Count: this.above5Count,
-                triageRed: this.triageRed,
-                triageYellow: this.triageYellow,
-                triageGreen: this.triageGreen,
-                triageBlack: this.triageBlack,
-                dischargedHome: this.dischargedHome,
-                admittedToIpd: this.admittedToIpd,
-                transferredOut: this.transferredOut,
-                abscondedLama: this.abscondedLama,
+                under5: this.under5,
+                age5to17: this.age5to17,
+                age18to59: this.age18to59,
+                age60plus: this.age60plus,
                 doaCount: this.doaCount,
                 diedInErCount: this.diedInErCount,
-                notes: this.notes,
                 shift: this.shift,
                 erLead: this.erLead
             };
@@ -142,6 +153,88 @@ function emergencyReportForm() {
         } catch(e) {
             this.autosaveStatus = 'idle';
         }
+    },
+
+    setCountValue(field, rawValue, inputEl = null) {
+        const strVal = String(rawValue ?? '').trim();
+        if (strVal.startsWith('-')) {
+            const fallback = Math.max(0, parseInt(this[field] || 0));
+            this[field] = fallback;
+            if (inputEl) inputEl.value = fallback;
+            this.erErrorField = field;
+            this.erErrorMessage = 'Invalid input refused: Patient numbers must be 0 or above.';
+            return false;
+        }
+        const parsed = strVal === '' ? 0 : parseInt(strVal, 10);
+        const safeVal = Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
+        this[field] = safeVal;
+        if (inputEl && Number(inputEl.value) !== safeVal && strVal !== '') {
+            inputEl.value = safeVal;
+        }
+        this.erErrorField = '';
+        this.erErrorMessage = '';
+        this.performAutosave();
+        return true;
+    },
+
+    stepCountValue(field, delta) {
+        const nextVal = Math.max(0, parseInt(this[field] || 0) + delta);
+        this.setCountValue(field, nextVal, null);
+    },
+
+    onGenderInput(field, rawValue, inputEl = null) {
+        const strVal = String(rawValue ?? '').trim();
+        if (strVal.startsWith('-')) {
+            const fallback = Math.max(0, parseInt(this[field] || 0));
+            this[field] = fallback;
+            if (inputEl) inputEl.value = fallback;
+            this.erErrorField = field;
+            this.erErrorMessage = 'Invalid input refused: Gender count must be 0 or above.';
+            return;
+        }
+        const parsed = Math.max(0, strVal === '' ? 0 : (parseInt(strVal, 10) || 0));
+        this[field] = parsed;
+        const otherField = field === 'maleCount' ? 'femaleCount' : 'maleCount';
+        if (this.totalErCases > 0 && parsed <= this.totalErCases) {
+            this[otherField] = Math.max(0, this.totalErCases - parsed);
+            this.erErrorField = '';
+            this.erErrorMessage = '';
+        } else if (this.totalErCases > 0 && parsed > this.totalErCases) {
+            this.erErrorField = field;
+            this.erErrorMessage = 'Gender count (' + parsed + ') exceeds Total E.R Cases (' + this.totalErCases + ').';
+        } else {
+            this.erErrorField = '';
+            this.erErrorMessage = '';
+        }
+        this.performAutosave();
+    },
+
+    stepGenderValue(field, delta) {
+        const nextVal = Math.max(0, parseInt(this[field] || 0) + delta);
+        this.onGenderInput(field, nextVal, null);
+    },
+
+    autoBalanceGender() {
+        const total = this.totalErCases;
+        const male = Math.max(0, parseInt(this.maleCount || 0));
+        if (male <= total) {
+            this.femaleCount = total - male;
+        } else {
+            this.maleCount = total;
+            this.femaleCount = 0;
+        }
+        this.erErrorField = '';
+        this.erErrorMessage = '';
+        this.performAutosave();
+    },
+
+    fillRemainingAge(targetField) {
+        const rem = this.ageRemaining;
+        const current = Math.max(0, parseInt(this[targetField] || 0));
+        this[targetField] = Math.max(0, current + rem);
+        this.erErrorField = '';
+        this.erErrorMessage = '';
+        this.performAutosave();
     },
 
     clearAutosave() {
@@ -170,17 +263,75 @@ function emergencyReportForm() {
 
     // Computed properties
     get totalErCases() {
-        return parseInt(this.acuteCases || 0) + parseInt(this.opdInEr || 0) + parseInt(this.followUp || 0);
+        return Math.max(0, parseInt(this.acuteCases || 0))
+            + Math.max(0, parseInt(this.opdInEr || 0))
+            + Math.max(0, parseInt(this.followUp || 0));
+    },
+    get totalDispositions() {
+        return Math.max(0, parseInt(this.admittedToIpd || 0))
+            + Math.max(0, parseInt(this.obsWard || 0))
+            + Math.max(0, parseInt(this.dischargedStable || 0))
+            + Math.max(0, parseInt(this.referredOut || 0))
+            + Math.max(0, parseInt(this.lama || 0))
+            + Math.max(0, parseInt(this.diedInErCount || 0));
+    },
+    get isDispositionsBalanced() {
+        return this.totalDispositions === this.totalErCases;
+    },
+    get dispositionsVariance() {
+        return Math.abs(this.totalDispositions - this.totalErCases);
+    },
+    get isIpdTransferConflict() {
+        return this.hasIpdReport && parseInt(this.admittedToIpd || 0) !== parseInt(this.ipdFromErHint || 0);
     },
     get totalGender() {
-        return parseInt(this.maleCount || 0) + parseInt(this.femaleCount || 0);
+        return Math.max(0, parseInt(this.maleCount || 0)) + Math.max(0, parseInt(this.femaleCount || 0));
+    },
+    get isGenderBalanced() {
+        return this.totalGender === this.totalErCases;
+    },
+    get genderVariance() {
+        return Math.abs(this.totalGender - this.totalErCases);
+    },
+    get totalAgeBrackets() {
+        return Math.max(0, parseInt(this.under5 || 0))
+            + Math.max(0, parseInt(this.age5to17 || 0))
+            + Math.max(0, parseInt(this.age18to59 || 0))
+            + Math.max(0, parseInt(this.age60plus || 0));
+    },
+    get isAgeBalanced() {
+        return this.totalAgeBrackets === this.totalErCases;
+    },
+    get ageRemaining() {
+        return this.totalErCases - this.totalAgeBrackets;
+    },
+    get malePercent() {
+        return this.totalGender > 0 ? ((Math.max(0, parseInt(this.maleCount || 0)) / this.totalGender) * 100).toFixed(1) : '0.0';
+    },
+    get femalePercent() {
+        return this.totalGender > 0 ? ((Math.max(0, parseInt(this.femaleCount || 0)) / this.totalGender) * 100).toFixed(1) : '0.0';
+    },
+    get pediatricUnder18Count() {
+        return Math.max(0, parseInt(this.under5 || 0)) + Math.max(0, parseInt(this.age5to17 || 0));
+    },
+    get under5Percent() {
+        return this.totalAgeBrackets > 0 ? ((Math.max(0, parseInt(this.under5 || 0)) / this.totalAgeBrackets) * 100).toFixed(1) : '0.0';
+    },
+    get pediatricPercent() {
+        return this.totalAgeBrackets > 0 ? ((this.pediatricUnder18Count / this.totalAgeBrackets) * 100).toFixed(1) : '0.0';
+    },
+    get adultPercent() {
+        return this.totalAgeBrackets > 0 ? ((Math.max(0, parseInt(this.age18to59 || 0)) / this.totalAgeBrackets) * 100).toFixed(1) : '0.0';
+    },
+    get geriatricPercent() {
+        return this.totalAgeBrackets > 0 ? ((Math.max(0, parseInt(this.age60plus || 0)) / this.totalAgeBrackets) * 100).toFixed(1) : '0.0';
     },
     get conversionRate() {
         return this.totalErCases > 0 ? ((this.admittedToIpd / this.totalErCases) * 100).toFixed(1) : 0;
     },
-        get inErMortalityRate() {
-            return this.totalErCases > 0 ? ((this.diedInErCount / this.totalErCases) * 100).toFixed(2) : 0;
-        }
+    get inErMortalityRate() {
+        return this.totalErCases > 0 ? ((this.diedInErCount / this.totalErCases) * 100).toFixed(2) : 0;
+    }
     };
 }
 </script>
@@ -196,10 +347,43 @@ function emergencyReportForm() {
         'editHistory' => $editHistory ?? null,
     ])
 
-    {{-- ═══════════════════════════════════════════════════════════
-         ORGANIZED TOP ACTION BAR & OPERATIONAL CONTROLS
-         ═══════════════════════════════════════════════════════════ --}}
-    <div class="no-print hc-card space-y-4">
+    {{-- Validation Errors & Cross-Department Alerts --}}
+    @if($errors->any())
+        <div class="no-print p-3.5 rounded-xl border border-rose-400 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-700 text-xs text-rose-800 dark:text-rose-200 space-y-1">
+            <div class="font-bold flex items-center gap-2">
+                <i data-lucide="alert-octagon" class="w-4 h-4 text-rose-600"></i>
+                <span>Emergency Report Validation Error</span>
+            </div>
+            @foreach($errors->all() as $error)
+                <p>{{ $error }}</p>
+            @endforeach
+        </div>
+    @endif
+
+    @if(!empty($crossDeptAlerts ?? []))
+        <div class="no-print space-y-2">
+            @foreach($crossDeptAlerts as $alert)
+                <div class="p-3.5 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
+                    <i data-lucide="git-compare" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
+                    <div>
+                        <div class="font-bold">{{ $alert['title'] }}</div>
+                        <p class="mt-0.5">{{ $alert['message'] }}</p>
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    @endif
+
+    <template x-if="erErrorMessage">
+        <div class="no-print p-3 rounded-xl border border-rose-400 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-700 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2 font-semibold">
+            <span class="flex items-center gap-2">
+                <i data-lucide="alert-octagon" class="w-4 h-4 text-rose-600 shrink-0"></i>
+                <span x-text="erErrorMessage"></span>
+            </span>
+            <button type="button" @click="erErrorMessage = ''; erErrorField = ''" class="text-rose-600 font-bold">&times;</button>
+        </div>
+    </template>
+
     {{-- ═══════════════════════════════════════════════════════════
          UNIFIED SECONDARY CONTROL HEADER & OPERATIONAL TOOLBAR
          ═══════════════════════════════════════════════════════════ --}}
@@ -457,19 +641,22 @@ function emergencyReportForm() {
                             <tr>
                                 <td class="font-bold text-xs text-[var(--hc-text)]">1. Emergency Acute Cases</td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="acuteCases" class="paper-input text-center w-full font-bold">
+                                    <input type="number" min="0" :value="acuteCases" @input="setCountValue('acuteCases', $event.target.value, $event.target)" class="paper-input text-center w-full font-bold">
                                 </td>
                             </tr>
                             <tr>
-                                <td class="text-xs text-[var(--hc-text)]">2. OPD Cases Seen in E.R</td>
+                                <td class="text-xs text-[var(--hc-text)]">
+                                    <div>2. Out-of-Hours OPD Cases Seen in E.R</div>
+                                    <div class="text-[10px] text-[var(--hc-text-muted)]">Unregistered / after-hours walk-ins (avoid duplicating Reception OPD)</div>
+                                </td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="opdInEr" class="paper-input text-center w-full">
+                                    <input type="number" min="0" :value="opdInEr" @input="setCountValue('opdInEr', $event.target.value, $event.target)" class="paper-input text-center w-full">
                                 </td>
                             </tr>
                             <tr>
                                 <td class="text-xs text-[var(--hc-text)]">3. Follow-Up Cases</td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="followUp" class="paper-input text-center w-full">
+                                    <input type="number" min="0" :value="followUp" @input="setCountValue('followUp', $event.target.value, $event.target)" class="paper-input text-center w-full">
                                 </td>
                             </tr>
                         </tbody>
@@ -493,77 +680,151 @@ function emergencyReportForm() {
                     <table class="hc-table">
                         <tbody>
                             <tr class="bg-[var(--hc-surface-alt)]">
-                                <td class="font-bold text-xs text-[var(--color-primary)]" x-text="$store.app.locale === 'so' ? 'Loo Dhigay Jiifka Isbitaalka (IPD)' : 'Admitted to Inpatient Wards (IPD)'">Admitted to Inpatient Wards (IPD)</td>
+                                <td class="font-bold text-xs text-[var(--color-primary)]">
+                                    <span x-text="$store.app.locale === 'so' ? 'Loo Dhigay Jiifka Isbitaalka (IPD)' : 'Admitted to Inpatient Wards (IPD)'">Admitted to Inpatient Wards (IPD)</span>
+                                    <template x-if="hasIpdReport">
+                                        <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono"
+                                              :class="isIpdTransferConflict ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'"
+                                              x-text="isIpdTransferConflict ? ('IPD Logged: ' + ipdFromErHint) : 'IPD Synced'"></span>
+                                    </template>
+                                </td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="admittedToIpd" class="paper-input text-center w-full font-bold text-[var(--color-primary)]">
+                                    <input type="number" min="0" :value="admittedToIpd" @input="setCountValue('admittedToIpd', $event.target.value, $event.target)"
+                                           :class="isIpdTransferConflict ? 'border-amber-500 ring-1 ring-amber-500/40 bg-amber-500/10' : ''"
+                                           class="paper-input text-center w-full font-bold text-[var(--color-primary)]">
                                 </td>
                             </tr>
                             <tr>
                                 <td class="text-xs text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? 'Qolka Dhaawaca / Kormeerka E.R' : 'Admissions in E.R Observation Ward'">Admissions in E.R Observation Ward</td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="obsWard" class="paper-input text-center w-full">
+                                    <input type="number" min="0" :value="obsWard" @input="setCountValue('obsWard', $event.target.value, $event.target)" class="paper-input text-center w-full">
                                 </td>
                             </tr>
                             <tr>
                                 <td class="text-xs text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? 'Guryahooda Loo Fasaxay (Caafimaad)' : 'Discharged Home Stable'">Discharged Home Stable</td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="dischargedStable" class="paper-input text-center w-full">
+                                    <input type="number" min="0" :value="dischargedStable" @input="setCountValue('dischargedStable', $event.target.value, $event.target)" class="paper-input text-center w-full">
                                 </td>
                             </tr>
                             <tr>
                                 <td class="text-xs text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? 'Loo Gudbiyay Isbitaal Kale' : 'Referred Out to External Hospital'">Referred Out to External Hospital</td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="referredOut" class="paper-input text-center w-full">
+                                    <input type="number" min="0" :value="referredOut" @input="setCountValue('referredOut', $event.target.value, $event.target)" class="paper-input text-center w-full">
                                 </td>
                             </tr>
                             <tr>
                                 <td class="text-xs text-[var(--hc-text)]" x-text="$store.app.locale === 'so' ? 'Is-hortaag / Fasax La\'aan Baxay (LAMA)' : 'Left Against Medical Advice (LAMA)'">Left Against Medical Advice (LAMA)</td>
                                 <td class="w-28 text-center">
-                                    <input type="number" min="0" x-model.number="lama" class="paper-input text-center w-full">
+                                    <input type="number" min="0" :value="lama" @input="setCountValue('lama', $event.target.value, $event.target)" class="paper-input text-center w-full">
                                 </td>
                             </tr>
                         </tbody>
+                        <tfoot>
+                            <tr class="bg-[var(--hc-surface-alt)] font-bold text-xs">
+                                <td class="text-[var(--hc-text)]">
+                                    <span>TOTAL DISPOSITIONS (+ In-ER Deaths)</span>
+                                    <span class="block text-[10px] font-normal text-[var(--hc-text-muted)]"
+                                          x-text="isDispositionsBalanced ? 'Matches Total E.R Arrivals' : ('Variance vs Arrivals (' + totalErCases + '): ' + dispositionsVariance)"></span>
+                                </td>
+                                <td class="text-center font-mono text-sm" :style="isDispositionsBalanced ? 'color: var(--hc-success);' : 'color: var(--hc-danger);'"
+                                    x-text="totalDispositions + ' / ' + totalErCases"></td>
+                            </tr>
+                        </tfoot>
                     </table>
                 </div>
             </div>
 
-            {{-- Section B: Demographics Tally Grid --}}
-            <div class="paper-section">
-                <div class="paper-section-header">
+            {{-- Section B: Demographics & Patient Age Brackets (Two-Block Reconciliation) --}}
+            <div class="paper-section space-y-3">
+                <div class="paper-section-header flex flex-wrap items-center justify-between gap-2">
                     <span class="text-xs font-bold uppercase tracking-wider text-[var(--hc-text)]"
                           x-text="$store.app.t('er_sec_b', 'SECTION B — DEMOGRAPHICS & PATIENT AGE BRACKETS')">
-                        SECTION B — DEMOGRAPHICS & PATIENT AGE BRACKETS
+                        SECTION B — DEMOGRAPHICS &amp; PATIENT AGE BRACKETS
                     </span>
+                    <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                        <span class="px-2 py-0.5 rounded font-bold"
+                              :class="isGenderBalanced ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'"
+                              x-text="'Gender: ' + totalGender + ' / ' + totalErCases + (isGenderBalanced ? ' (OK)' : ' (Mismatch)')"></span>
+                        <span class="px-2 py-0.5 rounded font-bold"
+                              :class="isAgeBalanced ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'"
+                              x-text="'Age Sum: ' + totalAgeBrackets + ' / ' + totalErCases + (isAgeBalanced ? ' (OK)' : (' (' + (ageRemaining > 0 ? ageRemaining + ' Remaining' : Math.abs(ageRemaining) + ' Excess') + ')'))"></span>
+                    </div>
                 </div>
 
-                <table class="hc-table text-center">
-                    <thead>
-                        <tr>
-                            <th class="text-left" x-text="$store.app.locale === 'so' ? 'Qaybta' : 'Category'">Category</th>
-                            <th x-text="$store.app.locale === 'so' ? 'Lab (Rag)' : 'Male'">Male</th>
-                            <th x-text="$store.app.locale === 'so' ? 'Dheddig (Dumar)' : 'Female'">Female</th>
-                            <th>Under 5 Yrs</th>
-                            <th>5–17 Yrs</th>
-                            <th>18–59 Yrs</th>
-                            <th>60+ Yrs</th>
-                            <th>Row Tally Validation</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td class="text-left font-bold text-xs text-[var(--hc-text)]">Total E.R Tally</td>
-                            <td><input type="number" min="0" x-model.number="maleCount" class="paper-input text-center w-16 font-mono text-xs"></td>
-                            <td><input type="number" min="0" x-model.number="femaleCount" class="paper-input text-center w-16 font-mono text-xs"></td>
-                            <td><input type="number" min="0" x-model.number="under5" class="paper-input text-center w-16 font-mono text-xs"></td>
-                            <td><input type="number" min="0" x-model.number="age5to17" class="paper-input text-center w-16 font-mono text-xs"></td>
-                            <td><input type="number" min="0" x-model.number="age18to59" class="paper-input text-center w-16 font-mono text-xs"></td>
-                            <td><input type="number" min="0" x-model.number="age60plus" class="paper-input text-center w-16 font-mono text-xs"></td>
-                            <td class="font-mono text-xs font-bold" :style="totalGender === totalErCases ? 'color: var(--hc-success);' : 'color: var(--hc-danger);'">
-                                <span x-text="totalGender + ' / ' + totalErCases + (totalGender === totalErCases ? ' (OK)' : ' (Mismatch)')"></span>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="p-3 grid grid-cols-1 md:grid-cols-12 gap-4">
+                    {{-- B1: Gender Split (Auto-Calculating Remainder) --}}
+                    <div class="md:col-span-5 p-3 rounded-lg border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--hc-text)]">B1. Gender Split</span>
+                            <button type="button" x-show="!isGenderBalanced && totalErCases > 0" @click="autoBalanceGender()"
+                                    class="px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-bold hover:bg-amber-700 transition cursor-pointer">
+                                Auto-Balance
+                            </button>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div class="p-2 rounded bg-[var(--hc-surface)] border border-[var(--hc-border)] text-center space-y-1">
+                                <label class="text-[11px] font-bold text-[var(--hc-text)] block" x-text="$store.app.locale === 'so' ? 'Lab (Rag)' : 'Male'">Male</label>
+                                <input type="number" min="0" :value="maleCount" @input="onGenderInput('maleCount', $event.target.value, $event.target)"
+                                       :class="!isGenderBalanced ? 'border-amber-500 ring-1 ring-amber-500/30' : ''"
+                                       class="paper-input text-center w-full font-mono font-bold text-sm">
+                                <div class="text-[10px] font-mono text-sky-600 dark:text-sky-400" x-text="malePercent + '%'"></div>
+                            </div>
+                            <div class="p-2 rounded bg-[var(--hc-surface)] border border-[var(--hc-border)] text-center space-y-1">
+                                <label class="text-[11px] font-bold text-[var(--hc-text)] block" x-text="$store.app.locale === 'so' ? 'Dheddig (Dumar)' : 'Female'">Female</label>
+                                <input type="number" min="0" :value="femaleCount" @input="onGenderInput('femaleCount', $event.target.value, $event.target)"
+                                       :class="!isGenderBalanced ? 'border-amber-500 ring-1 ring-amber-500/30' : ''"
+                                       class="paper-input text-center w-full font-mono font-bold text-sm">
+                                <div class="text-[10px] font-mono text-pink-600 dark:text-pink-400" x-text="femalePercent + '%'"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- B2: 4-Bracket Age Distribution --}}
+                    <div class="md:col-span-7 p-3 rounded-lg border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--hc-text)]">B2. Patient Age Brackets</span>
+                            <div class="flex items-center gap-2 text-[10px] font-mono">
+                                <span class="text-purple-700 dark:text-purple-300 font-bold" x-text="'Pediatric <18y: ' + pediatricPercent + '%'"></span>
+                                <span class="text-[var(--hc-text-muted)]">&bull;</span>
+                                <span class="text-amber-700 dark:text-amber-300 font-bold" x-text="'60+ Yrs: ' + geriatricPercent + '%'"></span>
+                                <button type="button" x-show="ageRemaining > 0" @click="fillRemainingAge('age18to59')"
+                                        class="px-2 py-0.5 rounded bg-[var(--color-primary)] text-white text-[10px] font-bold hover:opacity-90 cursor-pointer"
+                                        x-text="'+' + ageRemaining + ' -> 18-59'"></button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div class="p-2 rounded bg-[var(--hc-surface)] border border-[var(--hc-border)] text-center space-y-1">
+                                <label class="text-[11px] font-bold text-[var(--hc-text)] block">Under 5 Yrs</label>
+                                <input type="number" min="0" :value="under5" @input="setCountValue('under5', $event.target.value, $event.target)"
+                                       :class="!isAgeBalanced ? 'border-amber-400' : ''"
+                                       class="paper-input text-center w-full font-mono font-bold text-xs">
+                                <div class="text-[10px] font-mono text-[var(--hc-text-muted)]" x-text="under5Percent + '%'"></div>
+                            </div>
+                            <div class="p-2 rounded bg-[var(--hc-surface)] border border-[var(--hc-border)] text-center space-y-1">
+                                <label class="text-[11px] font-bold text-[var(--hc-text)] block">5–17 Yrs</label>
+                                <input type="number" min="0" :value="age5to17" @input="setCountValue('age5to17', $event.target.value, $event.target)"
+                                       :class="!isAgeBalanced ? 'border-amber-400' : ''"
+                                       class="paper-input text-center w-full font-mono font-bold text-xs">
+                                <div class="text-[10px] font-mono text-[var(--hc-text-muted)]" x-text="totalAgeBrackets > 0 ? ((age5to17 / totalAgeBrackets) * 100).toFixed(1) + '%' : '0.0%'"></div>
+                            </div>
+                            <div class="p-2 rounded bg-[var(--hc-surface)] border border-[var(--hc-border)] text-center space-y-1">
+                                <label class="text-[11px] font-bold text-[var(--hc-text)] block">18–59 Yrs</label>
+                                <input type="number" min="0" :value="age18to59" @input="setCountValue('age18to59', $event.target.value, $event.target)"
+                                       :class="!isAgeBalanced ? 'border-amber-400' : ''"
+                                       class="paper-input text-center w-full font-mono font-bold text-xs">
+                                <div class="text-[10px] font-mono text-[var(--hc-text-muted)]" x-text="adultPercent + '%'"></div>
+                            </div>
+                            <div class="p-2 rounded bg-[var(--hc-surface)] border border-[var(--hc-border)] text-center space-y-1">
+                                <label class="text-[11px] font-bold text-[var(--hc-text)] block">60+ Yrs</label>
+                                <input type="number" min="0" :value="age60plus" @input="setCountValue('age60plus', $event.target.value, $event.target)"
+                                       :class="!isAgeBalanced ? 'border-amber-400' : ''"
+                                       class="paper-input text-center w-full font-mono font-bold text-xs">
+                                <div class="text-[10px] font-mono text-[var(--hc-text-muted)]" x-text="geriatricPercent + '%'"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             {{-- Section E: Mortality Register --}}
@@ -704,13 +965,18 @@ function emergencyReportForm() {
 
         <!-- Section A2: Dispositions -->
         <div class="hc-card space-y-4">
-            <div class="flex items-center justify-between pb-3 border-b border-[var(--hc-border)]">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--hc-border)]">
                 <div class="flex items-center gap-2">
                     <span class="hc-badge hc-badge-brand">SECTION A2</span>
                     <h3 class="text-sm font-bold text-[var(--hc-text)]">Emergency Dispositions &amp; Patient Outcomes</h3>
                 </div>
-                <div class="text-xs font-mono font-bold text-[var(--hc-brand)]">
-                    Conversion Rate: <span x-text="conversionRate + '%'"></span>
+                <div class="flex items-center gap-2 text-xs font-mono font-bold">
+                    <span class="px-2 py-0.5 rounded"
+                          :class="isDispositionsBalanced ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'"
+                          x-text="'Tally: ' + totalDispositions + ' / ' + totalErCases"></span>
+                    <span class="text-[var(--hc-brand)]">
+                        Conversion Rate: <span x-text="conversionRate + '%'"></span>
+                    </span>
                 </div>
             </div>
 
@@ -771,40 +1037,96 @@ function emergencyReportForm() {
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <!-- Section B: Demographics -->
             <div class="hc-card space-y-4">
-                <div class="flex items-center justify-between pb-3 border-b border-[var(--hc-border)]">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--hc-border)]">
                     <div class="flex items-center gap-2">
                         <span class="hc-badge hc-badge-purple">SECTION B</span>
                         <h3 class="text-sm font-bold text-[var(--hc-text)]">Demographics Breakdown</h3>
                     </div>
+                    <div class="flex items-center gap-1.5 text-[10px] font-mono font-bold">
+                        <span class="px-2 py-0.5 rounded"
+                              :class="isGenderBalanced ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'"
+                              x-text="'M/F: ' + totalGender + '/' + totalErCases"></span>
+                        <span class="px-2 py-0.5 rounded"
+                              :class="isAgeBalanced ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/15 text-amber-700'"
+                              x-text="'Ages: ' + totalAgeBrackets + '/' + totalErCases"></span>
+                    </div>
                 </div>
 
                 <div class="space-y-3">
-                    <div class="grid grid-cols-2 gap-3 pb-3 border-b border-[var(--hc-border)]">
-                        <div>
-                            <label class="hc-label">Male Patients</label>
-                            <input type="number" min="0" x-model.number="maleCount" class="hc-input font-bold text-sm">
+                    <div class="space-y-2 pb-3 border-b border-[var(--hc-border)]">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-bold text-[var(--hc-text-muted)] uppercase">Gender (Auto-Balances Remainder)</span>
+                            <button type="button" x-show="!isGenderBalanced && totalErCases > 0" @click="autoBalanceGender()"
+                                    class="px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-bold cursor-pointer">
+                                Auto-Balance
+                            </button>
                         </div>
-                        <div>
-                            <label class="hc-label">Female Patients</label>
-                            <input type="number" min="0" x-model.number="femaleCount" class="hc-input font-bold text-sm">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <div class="flex justify-between text-[11px] mb-1">
+                                    <label class="hc-label mb-0">Male</label>
+                                    <span class="font-mono text-sky-600" x-text="malePercent + '%'"></span>
+                                </div>
+                                <div class="flex items-center gap-1">
+                                    <button type="button" @click="stepGenderValue('maleCount', -1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-xs font-bold">-</button>
+                                    <input type="number" min="0" :value="maleCount" @input="onGenderInput('maleCount', $event.target.value, $event.target)" class="hc-input font-bold text-sm text-center">
+                                    <button type="button" @click="stepGenderValue('maleCount', 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-xs font-bold">+</button>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-[11px] mb-1">
+                                    <label class="hc-label mb-0">Female</label>
+                                    <span class="font-mono text-pink-600" x-text="femalePercent + '%'"></span>
+                                </div>
+                                <div class="flex items-center gap-1">
+                                    <button type="button" @click="stepGenderValue('femaleCount', -1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-xs font-bold">-</button>
+                                    <input type="number" min="0" :value="femaleCount" @input="onGenderInput('femaleCount', $event.target.value, $event.target)" class="hc-input font-bold text-sm text-center">
+                                    <button type="button" @click="stepGenderValue('femaleCount', 1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-xs font-bold">+</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        <div>
-                            <label class="hc-label">Under 5</label>
-                            <input type="number" min="0" x-model.number="under5" class="hc-input text-center font-bold text-xs">
+
+                    <div class="space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-[11px] font-bold text-[var(--hc-text-muted)] uppercase">Age Brackets</span>
+                            <button type="button" x-show="ageRemaining > 0" @click="fillRemainingAge('age18to59')"
+                                    class="px-2 py-0.5 rounded bg-[var(--color-primary)] text-white text-[10px] font-bold cursor-pointer"
+                                    x-text="'Fill Remaining (' + ageRemaining + ') -> 18-59'"></button>
                         </div>
-                        <div>
-                            <label class="hc-label">5 - 17</label>
-                            <input type="number" min="0" x-model.number="age5to17" class="hc-input text-center font-bold text-xs">
-                        </div>
-                        <div>
-                            <label class="hc-label">18 - 59</label>
-                            <input type="number" min="0" x-model.number="age18to59" class="hc-input text-center font-bold text-xs">
-                        </div>
-                        <div>
-                            <label class="hc-label">60+ Yrs</label>
-                            <input type="number" min="0" x-model.number="age60plus" class="hc-input text-center font-bold text-xs">
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div class="p-2 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-center space-y-1">
+                                <label class="hc-label mb-0">Under 5</label>
+                                <div class="flex items-center justify-center gap-0.5">
+                                    <button type="button" @click="stepCountValue('under5', -1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">-</button>
+                                    <input type="number" min="0" :value="under5" @input="setCountValue('under5', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-1">
+                                    <button type="button" @click="stepCountValue('under5', 1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">+</button>
+                                </div>
+                            </div>
+                            <div class="p-2 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-center space-y-1">
+                                <label class="hc-label mb-0">5 - 17</label>
+                                <div class="flex items-center justify-center gap-0.5">
+                                    <button type="button" @click="stepCountValue('age5to17', -1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">-</button>
+                                    <input type="number" min="0" :value="age5to17" @input="setCountValue('age5to17', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-1">
+                                    <button type="button" @click="stepCountValue('age5to17', 1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">+</button>
+                                </div>
+                            </div>
+                            <div class="p-2 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-center space-y-1">
+                                <label class="hc-label mb-0">18 - 59</label>
+                                <div class="flex items-center justify-center gap-0.5">
+                                    <button type="button" @click="stepCountValue('age18to59', -1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">-</button>
+                                    <input type="number" min="0" :value="age18to59" @input="setCountValue('age18to59', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-1">
+                                    <button type="button" @click="stepCountValue('age18to59', 1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">+</button>
+                                </div>
+                            </div>
+                            <div class="p-2 rounded border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-center space-y-1">
+                                <label class="hc-label mb-0">60+ Yrs</label>
+                                <div class="flex items-center justify-center gap-0.5">
+                                    <button type="button" @click="stepCountValue('age60plus', -1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">-</button>
+                                    <input type="number" min="0" :value="age60plus" @input="setCountValue('age60plus', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-1">
+                                    <button type="button" @click="stepCountValue('age60plus', 1)" class="w-6 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">+</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -922,7 +1244,7 @@ function emergencyReportForm() {
                         <!-- Section A Preview Summary -->
                         <div class="p-4 border-b border-[var(--hc-border)] space-y-2">
                             <div class="flex items-center justify-between">
-                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION A: EMERGENCY INTAKE &amp; PATIENT CENSUS</span>
+                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION A1: EMERGENCY INTAKE &amp; PATIENT CENSUS</span>
                                 <span class="font-mono text-xs font-bold text-[var(--color-primary)]" x-text="'Total Cases: ' + totalErCases"></span>
                             </div>
                             <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
@@ -931,7 +1253,7 @@ function emergencyReportForm() {
                                     <span class="font-bold text-sm font-mono text-[var(--hc-danger)]" x-text="acuteCases"></span>
                                 </div>
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)]">
-                                    <span class="text-[10px] text-[var(--hc-text-muted)] block">OPD Routed to ER</span>
+                                    <span class="text-[10px] text-[var(--hc-text-muted)] block">Out-of-Hours OPD</span>
                                     <span class="font-bold text-sm font-mono text-[var(--hc-warning)]" x-text="opdInEr"></span>
                                 </div>
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)]">
@@ -943,56 +1265,66 @@ function emergencyReportForm() {
                                     <span class="font-bold text-sm font-mono text-[var(--hc-text)]" x-text="maleCount + ' / ' + femaleCount"></span>
                                 </div>
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)]">
-                                    <span class="text-[10px] text-[var(--hc-text-muted)] block">Under 5 / Over 5</span>
-                                    <span class="font-bold text-sm font-mono text-[var(--hc-text)]" x-text="under5Count + ' / ' + above5Count"></span>
+                                    <span class="text-[10px] text-[var(--hc-text-muted)] block">Pediatric &lt;18 / 60+</span>
+                                    <span class="font-bold text-sm font-mono text-[var(--hc-text)]" x-text="pediatricUnder18Count + ' / ' + age60plus"></span>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Section B & C Grid -->
+                        <!-- Section B & A2/E Preview Grid -->
                         <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x border-b border-[var(--hc-border)]">
-                            <!-- Triage Breakdown -->
+                            <!-- Demographics & Age Brackets Breakdown -->
                             <div class="p-4 space-y-2">
-                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION B: TRIAGE SEVERITY DISTRIBUTION</span>
+                                <div class="flex items-center justify-between">
+                                    <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION B: DEMOGRAPHICS &amp; AGE BRACKETS</span>
+                                    <span class="font-mono text-[10px] font-bold"
+                                          :class="isGenderBalanced && isAgeBalanced ? 'text-emerald-600' : 'text-rose-600'"
+                                          x-text="(isGenderBalanced && isAgeBalanced) ? 'Reconciled' : 'Check Tally'"></span>
+                                </div>
                                 <div class="grid grid-cols-2 gap-2 text-xs">
-                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between border-l-4 border-l-[var(--hc-danger)]">
-                                        <span class="font-bold text-[var(--hc-danger)]">RED (STAT):</span>
-                                        <span class="font-bold font-mono" x-text="triageRed"></span>
+                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between">
+                                        <span>Under 5 Yrs:</span>
+                                        <span class="font-bold font-mono" x-text="under5 + ' (' + under5Percent + '%)'"></span>
                                     </div>
-                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between border-l-4 border-l-[var(--hc-warning)]">
-                                        <span class="font-bold text-[var(--hc-warning)]">YELLOW (Urgent):</span>
-                                        <span class="font-bold font-mono" x-text="triageYellow"></span>
+                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between">
+                                        <span>5–17 Yrs:</span>
+                                        <span class="font-bold font-mono" x-text="age5to17"></span>
                                     </div>
-                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between border-l-4 border-l-[var(--hc-success)]">
-                                        <span class="font-bold text-[var(--hc-success)]">GREEN (Minor):</span>
-                                        <span class="font-bold font-mono" x-text="triageGreen"></span>
+                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between">
+                                        <span>18–59 Yrs:</span>
+                                        <span class="font-bold font-mono" x-text="age18to59 + ' (' + adultPercent + '%)'"></span>
                                     </div>
-                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between border-l-4 border-l-black">
-                                        <span class="font-bold text-[var(--hc-text)]">BLACK (Deceased):</span>
-                                        <span class="font-bold font-mono" x-text="triageBlack"></span>
+                                    <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex items-center justify-between">
+                                        <span>60+ Yrs (Geriatric):</span>
+                                        <span class="font-bold font-mono" x-text="age60plus + ' (' + geriatricPercent + '%)'"></span>
                                     </div>
                                 </div>
                             </div>
 
                             <!-- Outcomes & Dispositions -->
                             <div class="p-4 space-y-2">
-                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION C: DISPOSITIONS &amp; CONVERSIONS</span>
+                                <div class="flex items-center justify-between">
+                                    <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION A2 &amp; E: DISPOSITIONS &amp; MORTALITY</span>
+                                    <span class="font-mono text-[10px] font-bold"
+                                          :class="isDispositionsBalanced ? 'text-emerald-600' : 'text-rose-600'"
+                                          x-text="totalDispositions + ' / ' + totalErCases"></span>
+                                </div>
                                 <div class="space-y-1 text-xs">
                                     <div class="flex items-center justify-between py-1 border-b border-[var(--hc-border)]">
-                                        <span>Discharged Home:</span>
-                                        <span class="font-bold font-mono text-[var(--hc-success)]" x-text="dischargedHome"></span>
+                                        <span>Discharged Home Stable:</span>
+                                        <span class="font-bold font-mono text-[var(--hc-success)]" x-text="dischargedStable"></span>
                                     </div>
                                     <div class="flex items-center justify-between py-1 border-b border-[var(--hc-border)]">
-                                        <span>Admitted to IPD Ward (BOR Conversion):</span>
+                                        <span>Admitted to IPD Ward (Obs: <span x-text="obsWard"></span>):</span>
                                         <span class="font-bold font-mono text-[var(--color-primary)]" x-text="admittedToIpd + ' (' + conversionRate + '%)'"></span>
                                     </div>
                                     <div class="flex items-center justify-between py-1 border-b border-[var(--hc-border)]">
-                                        <span>Transferred Out / LAMA:</span>
-                                        <span class="font-bold font-mono" x-text="transferredOut + ' / ' + abscondedLama"></span>
+                                        <span>Referred Out / LAMA:</span>
+                                        <span class="font-bold font-mono" x-text="referredOut + ' / ' + lama"></span>
                                     </div>
                                     <div class="flex items-center justify-between py-1">
                                         <span class="text-[var(--hc-danger)] font-bold">Mortality (Brought DOA / Died in ER):</span>
-                                        <span class="font-bold font-mono text-[var(--hc-danger)]" x-text="doaCount + ' / ' + diedInErCount"></span>
+                                        <span class="font-bold font-mono text-[var(--hc-danger)]" x-text="doaCount + ' / ' + diedInErCount + ' (' + inErMortalityRate + '%)'"></span>
                                     </div>
                                 </div>
                             </div>

@@ -165,7 +165,7 @@ class DepartmentReportController extends Controller
             ->orderBy('name')
             ->get();
 
-        $crossDeptAudit = in_array($slug, ['reception', 'laboratory', 'inpatient'], true)
+        $crossDeptAudit = in_array($slug, ['reception', 'laboratory', 'inpatient', 'emergency'], true)
             ? $this->auditService->runAuditForDate($date)
             : null;
         $crossDeptAlerts = $crossDeptAudit
@@ -325,7 +325,7 @@ class DepartmentReportController extends Controller
             ->get();
 
         $dateStr = $report->report_date->toDateString();
-        $crossDeptAudit = in_array($report->department, ['reception', 'laboratory', 'inpatient'], true)
+        $crossDeptAudit = in_array($report->department, ['reception', 'laboratory', 'inpatient', 'emergency'], true)
             ? $this->auditService->runAuditForDate($dateStr)
             : null;
         $crossDeptAlerts = $crossDeptAudit

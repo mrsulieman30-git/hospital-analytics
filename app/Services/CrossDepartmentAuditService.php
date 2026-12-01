@@ -107,6 +107,8 @@ class CrossDepartmentAuditService
             : null;
         $hasYesterdayIpdReport = $yesterdayIpdReport !== null;
         $yesterdayIpdClosingF = (int) ($yesterdayIpdReport?->form_data['section_a_census']['current_admissions_f'] ?? 0);
+        $hasIpdReport = $ipdReport !== null;
+        $ipdFromEr = (int) ($ipdReport?->form_data['section_a_census']['newly_admitted_from_er'] ?? 0);
 
         $conflicts = [];
 
@@ -248,6 +250,20 @@ class CrossDepartmentAuditService
             ];
         }
 
+        if ($hasErReport && $hasIpdReport && $erAdmittedIpd !== $ipdFromEr) {
+            $variance = abs($erAdmittedIpd - $ipdFromEr);
+            $conflicts[] = [
+                'code' => 'ER_IPD_TRANSFER_MISMATCH',
+                'severity' => 'warning',
+                'title' => 'E.R to Inpatient (IPD) Transfer Count Conflict',
+                'message' => "Emergency logged {$erAdmittedIpd} patient(s) admitted to IPD, while Inpatient logged {$ipdFromEr} admission(s) from E.R (variance: {$variance}).",
+                'action' => 'Reconcile Emergency disposition slips against Inpatient admission register.',
+                'affected_departments' => ['emergency', 'inpatient'],
+                'expected' => $erAdmittedIpd,
+                'actual' => $ipdFromEr,
+            ];
+        }
+
         if ($ipdReport && $ipdProceduresTotal > ($ipdPrevA + $ipdNewB)) {
             $totalIpdPool = $ipdPrevA + $ipdNewB;
             $conflicts[] = [
@@ -271,6 +287,8 @@ class CrossDepartmentAuditService
                 'reception_new_opd' => $recNewOpd,
                 'reception_outside_lab' => $recLabOutside,
                 'lab_outside_patients' => $labOutsidePts,
+                'has_ipd_report' => $hasIpdReport ? 1 : 0,
+                'ipd_from_er' => $ipdFromEr,
                 'ipd_from_opd' => $ipdFromOpd,
                 'ipd_maternity_and_ot' => $ipdMaternityAndOt,
                 'has_er_report' => $hasErReport ? 1 : 0,

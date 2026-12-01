@@ -633,8 +633,6 @@
         @php
             $secA = $report->form_data['section_a'] ?? [];
             $secDem = $report->form_data['section_b_demographics'] ?? [];
-            $secProc = $report->form_data['section_c_procedures'] ?? [];
-            $secCrit = $report->form_data['section_d_critical_cases'] ?? [];
             $secMort = $report->form_data['section_e_mortality'] ?? [];
         @endphp
 
@@ -674,107 +672,64 @@
                     <span class="text-[10px] text-slate-400">Monitored in Bay</span>
                 </div>
             </div>
+            <div class="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
+                <span>Referred Out: <strong class="font-mono text-slate-800 dark:text-slate-200">{{ $secA['disposition_referred_out'] ?? 0 }}</strong></span>
+                <span>&bull;</span>
+                <span>LAMA: <strong class="font-mono text-rose-600">{{ $secA['disposition_lama'] ?? 0 }}</strong></span>
+                <span>&bull;</span>
+                <span>OPD in E.R: <strong class="font-mono text-slate-800 dark:text-slate-200">{{ $secA['opd_cases_seen_in_er'] ?? 0 }}</strong></span>
+                <span>&bull;</span>
+                <span>Follow-Up: <strong class="font-mono text-slate-800 dark:text-slate-200">{{ $secA['followup_cases'] ?? 0 }}</strong></span>
+            </div>
         </div>
 
-        <!-- Section B: Patient Demographics & Triage Classifications -->
+        <!-- Section B: Patient Demographics & Age Distribution -->
         @if(!empty($secDem))
-            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
-                <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                    <i data-lucide="users" class="w-4 h-4 text-amber-500"></i>
-                    <span>Section B — Patient Demographics &amp; Triage Distribution</span>
-                </h3>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Adult Patients (&ge;15y)</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secDem['adult_count'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Pediatric Patients (&lt;15y)</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secDem['pediatric_count'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Trauma / Injury Cases</span>
-                        <strong class="font-mono text-amber-600">{{ $secDem['trauma_cases'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Medical Non-Trauma</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secDem['medical_cases'] ?? 0 }}</strong>
-                    </div>
-                </div>
-            </div>
-        @endif
-
-        <!-- Section C: Clinical Procedures -->
-        @if(!empty($secProc))
-            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
-                <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                    Emergency Clinical Procedures Log
-                </h3>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Minor Surgery &amp; Suturing</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secProc['minor_surgery_suturing'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Wound Dressing</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secProc['wound_dressing'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>IV Fluids &amp; Injections</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secProc['iv_fluids_injections'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Nebulization / O2</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secProc['nebulization_o2'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Orthopedic / Cast</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secProc['orthopedic_cast'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>ECG / Resuscitation</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secProc['ecg_resuscitation'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Circumcision</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secProc['circumcision'] ?? 0 }}</strong>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 flex justify-between font-bold text-indigo-700 dark:text-indigo-300">
-                        <span>Total Procedures</span>
-                        <strong class="font-mono">{{ $secProc['total_procedures'] ?? 0 }}</strong>
-                    </div>
-                </div>
-            </div>
-        @endif
-
-        <!-- Section D: Critical Resuscitation Cases Log -->
-        @if(!empty($secCrit))
+            @php
+                $erMale = (int) ($secDem['male_count'] ?? 0);
+                $erFemale = (int) ($secDem['female_count'] ?? 0);
+                $erUnder5 = (int) ($secDem['under_5'] ?? 0);
+                $erAge5to17 = (int) ($secDem['age_5_17'] ?? 0);
+                $erAge18to59 = (int) ($secDem['age_18_59'] ?? 0);
+                $erAge60Plus = (int) ($secDem['age_60_plus'] ?? 0);
+                $erDemoTotal = max(1, $erAgeUnderTotal = ($erUnder5 + $erAge5to17 + $erAge18to59 + $erAge60Plus));
+                $erPediatricPct = $erAgeUnderTotal > 0 ? round((($erUnder5 + $erAge5to17) / $erDemoTotal) * 100, 1) : 0;
+            @endphp
             <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
                 <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                     <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                        <i data-lucide="activity" class="w-4 h-4 text-rose-500"></i>
-                        <span>Section D — Critical Resuscitation &amp; STAT Interventions Log</span>
+                        <i data-lucide="users" class="w-4 h-4 text-purple-500"></i>
+                        <span>Section B — Demographics &amp; Patient Age Brackets</span>
                     </h3>
-                    <span class="text-xs font-mono font-bold text-rose-600">
-                        {{ $secCrit['resuscitations_total'] ?? 0 }} Resuscitations
+                    <span class="text-xs font-mono text-slate-500">
+                        Male/Female: <strong class="text-slate-900 dark:text-white">{{ $erMale }} M / {{ $erFemale }} F</strong>
+                        &bull; Pediatric (&lt;18y): <strong class="text-purple-600">{{ $erPediatricPct }}%</strong>
                     </span>
                 </div>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Cardiac Arrest / CPR</span>
-                        <strong class="font-mono text-rose-600">{{ $secCrit['cardiac_arrest_cpr'] ?? 0 }}</strong>
+                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                    <div class="p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-800/40 flex justify-between">
+                        <span>Male</span>
+                        <strong class="font-mono text-sky-700 dark:text-sky-300">{{ $erMale }}</strong>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-pink-50 dark:bg-pink-950/30 border border-pink-200/60 dark:border-pink-800/40 flex justify-between">
+                        <span>Female</span>
+                        <strong class="font-mono text-pink-700 dark:text-pink-300">{{ $erFemale }}</strong>
                     </div>
                     <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Septic / Hypovolemic Shock</span>
-                        <strong class="font-mono text-amber-600">{{ $secCrit['shock_resuscitation'] ?? 0 }}</strong>
+                        <span>Under 5 Yrs</span>
+                        <strong class="font-mono text-slate-900 dark:text-white">{{ $erUnder5 }}</strong>
                     </div>
                     <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Polytrauma / Hemorrhage</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secCrit['polytrauma_cases'] ?? 0 }}</strong>
+                        <span>5–17 Yrs</span>
+                        <strong class="font-mono text-slate-900 dark:text-white">{{ $erAge5to17 }}</strong>
                     </div>
                     <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
-                        <span>Severe Respiratory Failure</span>
-                        <strong class="font-mono text-slate-900 dark:text-white">{{ $secCrit['respiratory_distress'] ?? 0 }}</strong>
+                        <span>18–59 Yrs</span>
+                        <strong class="font-mono text-slate-900 dark:text-white">{{ $erAge18to59 }}</strong>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex justify-between">
+                        <span>60+ Yrs</span>
+                        <strong class="font-mono text-amber-600">{{ $erAge60Plus }}</strong>
                     </div>
                 </div>
             </div>
