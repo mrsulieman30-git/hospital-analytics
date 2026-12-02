@@ -531,10 +531,26 @@
         </footer>
     </main>
 
-    <!-- Script Refresh -->
+    <!-- Global Highlighted Red Cursor Halo -->
+    <div id="kaafi-red-cursor-halo" class="kaafi-red-cursor-halo no-print" aria-hidden="true"></div>
+
+    <!-- Script Refresh & Red Cursor Tracker -->
     <script>
         document.addEventListener('DOMContentLoaded', () => {
             if (window.refreshIcons) window.refreshIcons();
+
+            const halo = document.getElementById('kaafi-red-cursor-halo');
+            if (halo && window.matchMedia('(pointer: fine)').matches) {
+                window.addEventListener('pointermove', (e) => {
+                    halo.style.opacity = '1';
+                    halo.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+                    const interactive = e.target instanceof Element && e.target.closest('a, button, [role="button"], select, label, .cursor-pointer, .dashboard-kpi-grid > div, .water-card');
+                    halo.classList.toggle('is-interactive', Boolean(interactive));
+                }, { passive: true });
+                document.addEventListener('mouseleave', () => {
+                    halo.style.opacity = '0';
+                });
+            }
         });
     </script>
     @stack('scripts')

@@ -2658,20 +2658,23 @@ class HospitalAnalyticsPlatformTest extends TestCase
         }
     }
 
-    public function test_ui_ux_dashboard_water_cards_categorized_topnav_opposite_flag_overflow_guard_and_observatory_login(): void
+    public function test_ui_ux_dashboard_water_cards_categorized_topnav_opposite_flag_overflow_guard_and_solid_brand_login(): void
     {
-        // 1. Login page renders Clinical Observatory design (neural particle canvas, 3D prism card, ECG telemetry)
+        // 1. Login page removes side live pulse, shows large desktop logo, mobile background logo, optional Light/Dark mode, solid logo-inherited colors, and red cursor halo
         $loginRes = $this->get(route('login'));
         $loginRes->assertOk()
-            ->assertSee('login-constellation-canvas', false)
-            ->assertSee('prism-login-card', false)
-            ->assertSee('ecg-telemetry-path', false)
-            ->assertSee('Authenticate &amp; Enter Workspace', false)
-            ->assertDontSee('movable-lamp-rig', false);
+            ->assertSee('desktop-large-logo-panel', false)
+            ->assertSee('mobile-bg-logo', false)
+            ->assertSee('login-theme-toggle', false)
+            ->assertSee('--color-primary', false)
+            ->assertSee('--color-accent', false)
+            ->assertSee('kaafi-red-cursor-halo', false)
+            ->assertDontSee('ecg-telemetry-path', false)
+            ->assertDontSee('login-constellation-canvas', false);
 
         $admin = User::where('role', 'admin')->firstOrFail();
 
-        // 2. Admin Dashboard renders categorized topnav, single opposite-language flag switcher, overflow-x-clip, and water card expand modal
+        // 2. Admin Dashboard renders centered categorized topnav, single opposite-language flag switcher, overflow-x-clip, water cards, and global red cursor halo
         $dashRes = $this->actingAs($admin)->get(route('dashboard'));
         $dashRes->assertOk()
             ->assertSee('Reports &amp; Audit', false)
@@ -2680,6 +2683,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertSee('dashboard-kpi-grid', false)
             ->assertSee('water-modal-backdrop', false)
             ->assertSee('dashboard-card-expand', false)
+            ->assertSee('kaafi-red-cursor-halo', false)
             ->assertSee('Switch language to Af-Soomaali', false)
             ->assertSee('#4189DD', false);
 
