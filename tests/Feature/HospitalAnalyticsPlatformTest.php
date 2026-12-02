@@ -2675,6 +2675,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $dashRes = $this->actingAs($admin)->get(route('dashboard'));
         $dashRes->assertOk()
             ->assertSee('Reports &amp; Audit', false)
+            ->assertSee('hidden lg:flex items-center justify-center gap-1 shrink-0', false)
             ->assertSee('overflow-x-clip', false)
             ->assertSee('dashboard-kpi-grid', false)
             ->assertSee('water-modal-backdrop', false)

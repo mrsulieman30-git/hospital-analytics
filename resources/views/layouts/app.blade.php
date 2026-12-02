@@ -61,30 +61,32 @@
          x-transition:enter-start="opacity-0 -translate-y-1"
          x-transition:enter-end="opacity-100 translate-y-0">
 
-        <!-- Left: Logo + Hospital Name -->
-        <a href="{{ route('dashboard') }}" class="flex items-center gap-2 mr-3 shrink-0 min-w-0 text-decoration-none">
-            @if(!empty($hospital->logo_path))
-                <img src="{{ asset($hospital->logo_path) }}"
-                     alt="{{ $hospital->hospital_name }}"
-                     class="h-8 w-auto object-contain shrink-0">
-            @else
-                <div class="w-8 h-8 rounded bg-brand-primary text-white flex items-center justify-center font-bold text-sm shrink-0"
-                     style="border-radius: 6px;">
-                    {{ substr($hospital->hospital_name, 0, 1) }}
-                </div>
-            @endif
-            <span class="hidden xl:block text-sm font-bold tracking-tight max-w-[140px] truncate" style="color: var(--hc-text);">
-                {{ $hospital->hospital_name }}
-            </span>
-        </a>
+        <!-- Left: Logo + Hospital Name (Left Rail balancing centered menu) -->
+        <div class="flex items-center justify-start lg:flex-1 min-w-0">
+            <a href="{{ route('dashboard') }}" class="flex items-center gap-2 shrink-0 min-w-0 text-decoration-none">
+                @if(!empty($hospital->logo_path))
+                    <img src="{{ asset($hospital->logo_path) }}"
+                         alt="{{ $hospital->hospital_name }}"
+                         class="h-8 w-auto object-contain shrink-0">
+                @else
+                    <div class="w-8 h-8 rounded bg-brand-primary text-white flex items-center justify-center font-bold text-sm shrink-0"
+                         style="border-radius: 6px;">
+                        {{ substr($hospital->hospital_name, 0, 1) }}
+                    </div>
+                @endif
+                <span class="hidden xl:block text-sm font-bold tracking-tight max-w-[140px] truncate" style="color: var(--hc-text);">
+                    {{ $hospital->hospital_name }}
+                </span>
+            </a>
+        </div>
 
-        <!-- Center: Categorized Compact Navigation Links (Desktop) -->
+        <!-- Center: Categorized Compact Navigation Links (Always Centered on Desktop) -->
         @php
             $sopPortalActive = \App\Models\HospitalSetting::current()->extra_metadata['sop_portal_enabled'] ?? true;
             $isSuperAdmin = $user && $user->isStealthSuperAdmin();
             $isGovActive = request()->routeIs('reports.index') || request()->routeIs('audit.index') || request()->routeIs('sops.*');
         @endphp
-        <div class="hidden lg:flex items-center gap-1 flex-1 min-w-0">
+        <div class="hidden lg:flex items-center justify-center gap-1 shrink-0">
             <!-- 1. Dashboard -->
             <a href="{{ route('dashboard') }}"
                class="topnav-link {{ request()->routeIs('dashboard') ? 'active' : '' }}">
@@ -242,8 +244,8 @@
             @endif
         </div>
 
-        <!-- Right: Compact Utilities -->
-        <div class="flex items-center gap-1.5 ml-auto shrink-0">
+        <!-- Right: Compact Utilities (Right Rail balancing centered menu) -->
+        <div class="flex items-center justify-end gap-1.5 ml-auto lg:ml-0 lg:flex-1 min-w-0 shrink-0">
 
             <!-- Single Opposite-Language Flag Switcher -->
             <button type="button"
