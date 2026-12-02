@@ -1368,6 +1368,7 @@ function laboratoryReportForm() {
     openA4Preview: false,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
+    serverSaveToast: '',
     autosaveKey: 'kfh_autosave_lab_v2_{{ $date }}_{{ \Illuminate\Support\Str::slug($shift) }}',
 
     init() {
@@ -1413,7 +1414,7 @@ function laboratoryReportForm() {
                     if (data.incomingStaff !== undefined) this.incomingStaff = String(data.incomingStaff);
                     if (data.managerNotes !== undefined) this.managerNotes = String(data.managerNotes);
                     if (data.operationalUrgency !== undefined) this.operationalUrgency = String(data.operationalUrgency);
-                    if (Array.isArray(data.calibrations)) this.calibrations = data.calibrations;
+                    if (Array.isArray(data.calibrations) && data.calibrations.length > 0) this.calibrations = data.calibrations;
                     if (Array.isArray(data.receivedSupplies)) this.receivedSupplies = data.receivedSupplies;
                     if (data.orderedTestCounts && typeof data.orderedTestCounts === 'object') {
                         this.allCatalogTests.forEach(item => {
@@ -1424,7 +1425,7 @@ function laboratoryReportForm() {
                         });
                     }
                     this.lastAutosavedAt = 'Restored';
-                    this.autosaveStatus = 'saved';
+                    this.autosaveStatus = 'local';
                 }
             }
         } catch(e) {}
@@ -1482,9 +1483,13 @@ function laboratoryReportForm() {
                 labLead: this.labLead
             };
             localStorage.setItem(this.autosaveKey, JSON.stringify(dataToSave));
-            const d = new Date();
-            this.lastAutosavedAt = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            this.autosaveStatus = 'saved';
+            if (window.HospitalReportAutosave) {
+                window.HospitalReportAutosave.schedule(this, 'lab-submit-form');
+            } else {
+                const d = new Date();
+                this.lastAutosavedAt = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                this.autosaveStatus = 'local';
+            }
         } catch(e) {
             this.autosaveStatus = 'idle';
         }
@@ -1493,6 +1498,7 @@ function laboratoryReportForm() {
     clearAutosave() {
         try {
             localStorage.removeItem(this.autosaveKey);
+            window.HospitalReportAutosave?.clearPending('lab-submit-form');
         } catch(e) {}
     },
 
@@ -1505,7 +1511,12 @@ function laboratoryReportForm() {
         }
     },
 
-    saveDraft() {
+    async saveDraft() {
+        if (window.HospitalReportAutosave) {
+            this.performAutosave();
+            await window.HospitalReportAutosave.saveNow(this, 'lab-submit-form');
+            return;
+        }
         this.clearAutosave();
         const form = document.getElementById('lab-submit-form');
         if (form) {
@@ -1533,6 +1544,7 @@ function laboratoryReportForm() {
      x-on:switch-lab-tab.window="setSection($event.detail)"
      @focus.window="refreshReceptionOutsideSync()"
      class="max-w-7xl mx-auto space-y-6">
+    @include('reports.forms.partials.autosave-sync')
     @include('reports.forms.partials.history-freeze-and-audit', [
         'departmentSlug' => 'laboratory',
         'submitFormId' => 'lab-submit-form',
@@ -1585,23 +1597,30 @@ function laboratoryReportForm() {
             {{-- Right: Autosave Indicator, Mode Switcher & Actions --}}
             <div class="flex flex-wrap items-center gap-2 shrink-0">
                 <!-- Autosave Status Badge -->
-                <div class="flex items-center gap-1.5 px-2 py-1 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-xs">
+                <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-xs"
+                     title="Autosave is always on and syncs directly to the database">
                     <template x-if="autosaveStatus === 'saving'">
                         <span class="flex items-center gap-1 text-[var(--hc-warning)] font-mono text-[11px]">
                             <i data-lucide="loader-2" class="w-3 h-3 animate-spin"></i>
-                            <span>Autosaving...</span>
+                            <span>Saving...</span>
                         </span>
                     </template>
-                    <template x-if="autosaveStatus === 'saved' || lastAutosavedAt">
-                        <span class="flex items-center gap-1 text-[var(--hc-success)] font-medium text-[11px]">
-                            <i data-lucide="check-circle-2" class="w-3 h-3"></i>
-                            <span x-text="'Autosaved ' + lastAutosavedAt"></span>
+                    <template x-if="autosaveStatus === 'saved'">
+                        <span class="flex items-center gap-1 text-[var(--hc-success)] font-semibold text-[11px]">
+                            <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
+                            <span x-text="'Autosaved ' + (lastAutosavedAt || '')"></span>
                         </span>
                     </template>
-                    <template x-if="autosaveStatus === 'idle' && !lastAutosavedAt">
+                    <template x-if="autosaveStatus === 'local'">
+                        <span class="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium text-[11px]">
+                            <i data-lucide="hard-drive" class="w-3 h-3"></i>
+                            <span>Local Draft</span>
+                        </span>
+                    </template>
+                    <template x-if="autosaveStatus === 'idle'">
                         <span class="flex items-center gap-1 text-[var(--hc-text-muted)] text-[11px]">
                             <i data-lucide="shield-check" class="w-3 h-3 text-[var(--hc-success)]"></i>
-                            <span class="hidden sm:inline">Autosave On</span>
+                            <span class="hidden sm:inline">Autosave: Always On</span>
                         </span>
                     </template>
                 </div>
@@ -1622,20 +1641,31 @@ function laboratoryReportForm() {
                     </button>
                 </div>
 
-                <!-- Action Buttons: Save Draft & Save & Preview Report -->
+                <!-- Clear Unambiguous Actions: Preview (No Save) | Save Draft (Stay) | Submit Official -->
                 <div class="flex items-center gap-1.5">
                     @include('reports.forms.partials.shift-readiness', ['departmentSlug' => 'laboratory'])
-                    <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Save draft without submitting">
+                    <button type="button" @click="openA4Preview = true" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Preview A4 report layout without saving">
+                        <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                        <span>Preview</span>
+                    </button>
+                    <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Save draft to server now and stay on this page">
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span class="hidden sm:inline">Save Draft</span>
                     </button>
-                    <button type="button" @click="openA4Preview = true" class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold" title="Open A4 Document Preview and Approve">
-                        <i data-lucide="file-check" class="w-3.5 h-3.5"></i>
-                        <span>Save &amp; Preview</span>
+                    <button type="button" @click="submitAndApprove()" class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold" title="Submit official report for Analytics Audit">
+                        <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                        <span>Submit Report</span>
                     </button>
                 </div>
             </div>
         </div>
+
+        <template x-if="serverSaveToast">
+            <div class="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-between">
+                <span x-text="serverSaveToast"></span>
+                <button type="button" @click="serverSaveToast = ''" class="font-bold">&times;</button>
+            </div>
+        </template>
 
         {{-- Row 2: Operational Parameters (Date Navigator, Shift, Lead Staff) & Metric Badges --}}
         <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-2 border-t border-[var(--hc-border)] text-xs">
@@ -1750,7 +1780,7 @@ function laboratoryReportForm() {
     {{-- ═══════════════════════════════════════════════════════════
          HIDDEN MASTER FORM (Serializes all 4 sections together)
          ═══════════════════════════════════════════════════════════ --}}
-    <form id="lab-submit-form" autocomplete="off" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="lab-submit-form" autocomplete="off" data-report-id="{{ $report?->id ?? '' }}" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 

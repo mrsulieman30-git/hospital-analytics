@@ -157,13 +157,17 @@
             </button>
 
             <div class="flex items-center gap-2">
+                <button type="button" @click="openA4Preview = true" class="btn btn-secondary btn-xs py-1.5 px-3" title="Preview A4 report without saving">
+                    <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                    <span>Preview</span>
+                </button>
                 <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1.5 px-3">
                     <i data-lucide="save" class="w-3.5 h-3.5"></i>
                     <span>Save Draft</span>
                 </button>
-                <button type="button" @click="openA4Preview = true" class="btn btn-primary btn-xs py-1.5 px-3 font-bold">
-                    <i data-lucide="file-check" class="w-3.5 h-3.5"></i>
-                    <span>Preview &amp; Submit</span>
+                <button type="button" @click="submitAndApprove()" class="btn btn-primary btn-xs py-1.5 px-3 font-bold">
+                    <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                    <span>Submit Report</span>
                 </button>
             </div>
         </div>
@@ -171,7 +175,7 @@
         <div x-show="invReportingGuideOpen" x-cloak
              class="pt-2.5 border-t border-[var(--hc-border)] text-[11px] text-[var(--hc-text-muted)] leading-relaxed">
             Every item you add via <strong>+ Add Supply</strong> is saved to <strong>Section G</strong> of today's Daily Lab Report (<code>ANL-LAB-04</code>).
-            Click <strong>Save Draft</strong> to save work-in-progress to the server, or <strong>Preview &amp; Submit</strong> to finalize for Analytics &amp; A4 PDF printing.
+            Changes autosave automatically, or click <strong>Preview</strong> to inspect without saving, <strong>Save Draft</strong> to save now, or <strong>Submit Report</strong> to finalize for Analytics &amp; A4 PDF printing.
         </div>
     </div>
 

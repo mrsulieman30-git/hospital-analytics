@@ -2241,4 +2241,102 @@ class HospitalAnalyticsPlatformTest extends TestCase
                 ->assertSee($chk['form'], false);
         }
     }
+
+    public function test_server_autosave_draft_preservation_and_preview_without_save_across_departments(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $today = now()->toDateString();
+        DailyReport::whereDate('report_date', $today)->delete();
+
+        // 1. All 5 departments show "Preview" (without Save), "Autosave: Always On", "Save Draft", "Submit Report", and wire HospitalReportAutosave
+        foreach (['laboratory', 'pharmacy', 'reception', 'inpatient', 'emergency'] as $dept) {
+            $this->actingAs($admin)
+                ->get(route('reports.create', ['department' => $dept, 'date' => $today]))
+                ->assertOk()
+                ->assertSee('HospitalReportAutosave')
+                ->assertSee('Autosave: Always On')
+                ->assertSee('Preview')
+                ->assertSee('Save Draft')
+                ->assertSee('Submit Report')
+                ->assertDontSee('Save &amp; Preview', false)
+                ->assertDontSee('Preview &amp; Submit', false);
+        }
+
+        // 2. Always-on autosave creates a server draft and returns report_id + edit/update URLs
+        $firstSave = $this->actingAs($admin)->postJson(route('reports.autosave'), [
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => $today,
+            'shift' => '24-Hour Daily Summary',
+            'form_data' => [
+                'section_a_volume' => [
+                    'opd_patients' => 5,
+                    'opd_tests' => 33,
+                    'total_patients' => 5,
+                    'total_tests' => 33,
+                ],
+                'section_f_quality_control' => [
+                    'calibrations' => [
+                        ['test_name' => 'Blood Glucose', 'analyzer' => 'Mindray BA 88A', 'standard_absorption' => '0.385'],
+                    ],
+                ],
+            ],
+        ]);
+
+        $firstSave->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('status', 'draft');
+
+        $reportId = (int) $firstSave->json('report_id');
+        $this->assertGreaterThan(0, $reportId);
+
+        // 3. Subsequent draft autosave updates without creating noisy edit history AND preserves calibrations if omitted
+        $secondSave = $this->actingAs($admin)->postJson(route('reports.autosave'), [
+            'report_id' => $reportId,
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => $today,
+            'shift' => '24-Hour Daily Summary',
+            'form_data' => [
+                'section_a_volume' => [
+                    'opd_patients' => 8,
+                    'opd_tests' => 40,
+                    'total_patients' => 8,
+                    'total_tests' => 40,
+                ],
+                'section_e_lab_operations' => [
+                    'shift_handover' => [
+                        'shift_notes' => 'All routine tests completed',
+                        'incoming_staff' => 'Yahye',
+                    ],
+                ],
+            ],
+        ]);
+
+        $secondSave->assertOk()->assertJsonPath('report_id', $reportId);
+
+        $savedReport = DailyReport::findOrFail($reportId);
+        $this->assertSame(8, (int) ($savedReport->form_data['section_a_volume']['opd_patients'] ?? 0));
+        $this->assertSame('Yahye', $savedReport->form_data['section_e_lab_operations']['shift_handover']['incoming_staff'] ?? null);
+        $this->assertCount(1, $savedReport->form_data['section_f_quality_control']['calibrations'] ?? []);
+        $this->assertSame(0, app(ReportEditHistoryService::class)->buildFieldEditHistory($savedReport, $admin)['total_edit_events']);
+
+        // 4. Today's in-progress draft opens UNLOCKED (not frozen) for seamless editing
+        $this->actingAs($admin)
+            ->get(route('reports.edit', $savedReport))
+            ->assertOk()
+            ->assertSee('isFrozen: false', false)
+            ->assertDontSee('Saved Report Frozen (Read-Only)');
+
+        // 5. Submitted report blocks passive autosave overwrite (423) unless explicitly unlocked
+        $savedReport->update(['status' => 'submitted']);
+        $this->actingAs($admin)->postJson(route('reports.autosave'), [
+            'report_id' => $reportId,
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => $today,
+            'shift' => '24-Hour Daily Summary',
+            'form_data' => ['section_a_volume' => ['opd_patients' => 0]],
+        ])->assertStatus(423)->assertJsonPath('reason', 'submitted_locked');
+    }
 }

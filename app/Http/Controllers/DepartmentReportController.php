@@ -285,13 +285,7 @@ class DepartmentReportController extends Controller
             );
         }
 
-        if ($validated['department'] === 'pharmacy') {
-            $this->syncPharmacyInventoryOptions($validated['form_data']);
-        } elseif ($validated['department'] === 'laboratory') {
-            $this->syncLabInventoryOptions($validated['form_data']);
-        } elseif ($validated['department'] === 'reception') {
-            $this->syncReceptionOptions($validated['form_data']);
-        }
+        $this->syncDepartmentDropdownOptions($validated['department'], $validated['form_data']);
 
         $conflicts = $this->auditService->getConflictsForDepartment($validated['report_date'], $validated['department']);
         $redirect = redirect()->route('reports.show', $report)
@@ -301,6 +295,140 @@ class DepartmentReportController extends Controller
         }
 
         return $redirect;
+    }
+
+    /**
+     * Always-on background server autosave & "Save Draft (stay on form)" handler.
+     */
+    public function autosaveDraft(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'report_id' => ['nullable', 'integer'],
+            'department' => ['required', 'string'],
+            'report_date' => ['required', 'date'],
+            'shift' => ['required', 'string', 'max:50'],
+            'form_code' => ['required', 'string'],
+            'lead_staff_name' => ['nullable', 'string', 'max:255'],
+            'form_data' => ['required', 'array'],
+            'allow_submitted_overwrite' => ['nullable', 'boolean'],
+        ]);
+
+        $user = Auth::user();
+        if (! $user->canAccessDepartment($validated['department'])) {
+            return response()->json(['ok' => false, 'message' => 'Unauthorized department access.'], 403);
+        }
+
+        if (($validated['shift'] ?? '') === 'Noon') {
+            $validated['shift'] = 'Afternoon';
+        }
+
+        $dateFormatted = Carbon::parse($validated['report_date'])->toDateString();
+
+        $report = ! empty($validated['report_id'])
+            ? DailyReport::find((int) $validated['report_id'])
+            : null;
+
+        if ($report && ($report->department !== $validated['department'] || $report->report_date->toDateString() !== $dateFormatted || $report->shift !== $validated['shift'])) {
+            $report = null;
+        }
+
+        if (! $report) {
+            $report = DailyReport::where('department', $validated['department'])
+                ->whereDate('report_date', $dateFormatted)
+                ->where('shift', $validated['shift'])
+                ->first();
+        }
+
+        $isStealth = $user->isStealthSuperAdmin();
+        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
+        $authorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $defaultLeadName = ! empty($validated['lead_staff_name'])
+            ? $validated['lead_staff_name']
+            : ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name);
+
+        if ($report) {
+            if ($report->status === 'approved' && ! $user->isAnalyticsOfficer()) {
+                return response()->json(['ok' => false, 'reason' => 'approved_locked', 'message' => 'Approved report is locked.'], 423);
+            }
+
+            if ($report->status === 'submitted' && ! $request->boolean('allow_submitted_overwrite')) {
+                return response()->json(['ok' => false, 'reason' => 'submitted_locked', 'message' => 'Submitted report requires unlocking before editing.'], 423);
+            }
+
+            $oldData = is_array($report->form_data) ? $report->form_data : [];
+            $incomingData = $validated['form_data'];
+
+            // Guard Laboratory quality control list from accidental empty submission during initialization race
+            if ($validated['department'] === 'laboratory'
+                && empty($incomingData['section_f_quality_control']['calibrations'])
+                && ! empty($oldData['section_f_quality_control']['calibrations'])
+            ) {
+                $incomingData['section_f_quality_control'] = $oldData['section_f_quality_control'];
+            }
+
+            if ($report->status === 'draft') {
+                if (! empty($oldData['_field_edit_history'])) {
+                    $incomingData['_field_edit_history'] = $oldData['_field_edit_history'];
+                }
+                $updatedFormData = $incomingData;
+            } else {
+                $editorLabel = $isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : $user->name;
+                $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $incomingData, $editorLabel);
+            }
+
+            $report->update([
+                'form_code' => $validated['form_code'],
+                'lead_staff_name' => $report->lead_staff_name ?: $defaultLeadName,
+                'form_data' => $updatedFormData,
+                'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $updatedFormData),
+            ]);
+        } else {
+            $report = DailyReport::create([
+                'department' => $validated['department'],
+                'report_date' => $dateFormatted,
+                'shift' => $validated['shift'],
+                'form_code' => $validated['form_code'],
+                'lead_staff_name' => $defaultLeadName,
+                'status' => 'draft',
+                'created_by' => $authorId,
+                'submitted_by' => null,
+                'submitted_at' => null,
+                'form_data' => $validated['form_data'],
+                'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $validated['form_data']),
+            ]);
+
+            AuditLoggerService::log(
+                'CREATE',
+                "{$user->name} auto-created draft of {$validated['form_code']} ({$dateFormatted})",
+                'DailyReport',
+                $report->id,
+                $validated['department'],
+                ['autosave' => true]
+            );
+        }
+
+        $this->syncDepartmentDropdownOptions($validated['department'], $report->form_data ?? $validated['form_data']);
+
+        return response()->json([
+            'ok' => true,
+            'report_id' => $report->id,
+            'status' => $report->status,
+            'update_url' => route('reports.update', $report),
+            'edit_url' => route('reports.edit', $report),
+            'show_url' => route('reports.show', $report),
+            'saved_at' => now()->format('H:i'),
+        ]);
+    }
+
+    private function syncDepartmentDropdownOptions(string $department, array $formData): void
+    {
+        if ($department === 'pharmacy') {
+            $this->syncPharmacyInventoryOptions($formData);
+        } elseif ($department === 'laboratory') {
+            $this->syncLabInventoryOptions($formData);
+        } elseif ($department === 'reception') {
+            $this->syncReceptionOptions($formData);
+        }
     }
 
     /**
@@ -410,13 +538,7 @@ class DepartmentReportController extends Controller
             ['before' => $oldData, 'after' => $validated['form_data']]
         );
 
-        if ($report->department === 'pharmacy') {
-            $this->syncPharmacyInventoryOptions($validated['form_data']);
-        } elseif ($report->department === 'laboratory') {
-            $this->syncLabInventoryOptions($validated['form_data']);
-        } elseif ($report->department === 'reception') {
-            $this->syncReceptionOptions($validated['form_data']);
-        }
+        $this->syncDepartmentDropdownOptions($report->department, $validated['form_data']);
 
         $conflicts = $this->auditService->getConflictsForDepartment($report->report_date->toDateString(), $report->department);
         $redirect = redirect()->route('reports.show', $report)

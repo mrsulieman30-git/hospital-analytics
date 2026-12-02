@@ -32,6 +32,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [DepartmentReportController::class, 'index'])->name('index');
         Route::get('/create', [DepartmentReportController::class, 'create'])->name('create');
         Route::post('/', [DepartmentReportController::class, 'store'])->name('store');
+        Route::post('/autosave', [DepartmentReportController::class, 'autosaveDraft'])->name('autosave');
         Route::post('/laboratory/parse-lms', [DepartmentReportController::class, 'parseLmsReport'])->name('lab.parse-lms');
         Route::get('/laboratory/reception-outside-sync', [DepartmentReportController::class, 'receptionOutsideLabSync'])->name('lab.reception-outside-sync');
         Route::get('/inpatient/cross-dept-sync', [DepartmentReportController::class, 'inpatientCrossDeptSync'])->name('ipd.cross-dept-sync');
