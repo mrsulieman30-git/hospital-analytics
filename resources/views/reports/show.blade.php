@@ -122,11 +122,19 @@
                 'edits' => $f['edits'],
             ], $historyFieldsList);
         @endphp
+        <script type="application/json" id="report-edit-history-json">@json($historyItemsForJs)</script>
         <div x-data="{
                 openDetails: false,
                 search: '',
                 section: 'all',
-                items: @json($historyItemsForJs),
+                items: [],
+                init() {
+                    try {
+                        this.items = JSON.parse(document.getElementById('report-edit-history-json')?.textContent || '[]');
+                    } catch (e) {
+                        this.items = [];
+                    }
+                },
                 get filteredItems() {
                     const q = (this.search || '').trim().toLowerCase();
                     return this.items.filter(item => {
@@ -187,9 +195,10 @@
                             All (<span x-text="items.length"></span>)
                         </button>
                         @foreach($historySections as $secName)
-                            <button type="button" @click="section = @js($secName)"
+                            <button type="button" data-sec="{{ $secName }}"
+                                    @click="section = $el.dataset.sec"
                                     class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition"
-                                    :class="section === @js($secName) ? 'bg-amber-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-amber-900 dark:text-amber-200 border border-amber-300/60 dark:border-amber-700'">
+                                    :class="section === $el.dataset.sec ? 'bg-amber-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-amber-900 dark:text-amber-200 border border-amber-300/60 dark:border-amber-700'">
                                 {{ $secName }}
                             </button>
                         @endforeach

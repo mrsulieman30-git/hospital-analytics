@@ -2798,6 +2798,9 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertOk()
             ->assertSee('Field Edit History')
             ->assertSee('Inspect All 1 Changes')
+            ->assertSee('<script type="application/json" id="report-edit-history-json">', false)
+            ->assertDontSee('items: [{', false)
+            ->assertSee('items: [],', false)
             ->assertSee('max-h-80 overflow-y-auto', false);
     }
 

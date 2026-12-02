@@ -252,6 +252,13 @@ export const laboratoryPhrases = {
     'Diagnostic Intensity': 'Xawliga Baaritaanka Qofkiiba',
     'Supplies & External Referral': 'Alaabta & Dirista Dibadda',
     'Critical Values & Delays': 'Natiijooyinka Halista & Dib-u-Dhaca',
+    'SECTION A — DIAGNOSTIC VOLUME BY PATIENT SOURCE': 'QAYBTA A — TIRADA BAARITAANNADA EE QAYBAHA BUKAANKA',
+    'OPD OUTPATIENT': 'BUKAAN-SOCODKA (OPD)',
+    'EMERGENCY STAT': 'GURMADKA DEGDEGGA',
+    'INPATIENT WARDS': 'QAYBAHA JIIFKA',
+    'OUTSIDE & B2B': 'DIBADDA & SHIRKADAHA',
+    'TOTAL TESTS': 'WADARTA BAARITAANKA',
+    'Intensity:': 'Xawliga:',
 };
 
 export const laboratoryPatterns = [
