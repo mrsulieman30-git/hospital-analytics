@@ -281,10 +281,17 @@
 
     <div class="a4-container">
         
+        @php
+            $logoAbsPath = public_path(! empty($hospital->logo_path) ? ltrim($hospital->logo_path, '/') : 'images/kaafi_logo.png');
+            $logoSrc = (isset($downloadMeta) && file_exists($logoAbsPath))
+                ? ('data:image/'.(pathinfo($logoAbsPath, PATHINFO_EXTENSION) ?: 'png').';base64,'.base64_encode((string) file_get_contents($logoAbsPath)))
+                : asset(! empty($hospital->logo_path) ? $hospital->logo_path : 'images/kaafi_logo.png');
+        @endphp
+
         <!-- Header -->
         <div class="hospital-header">
             <div style="display: flex; align-items: center; gap: 12px;">
-                <img src="{{ asset('images/kaafi_logo.png') }}" alt="Logo" class="hospital-logo">
+                <img src="{{ $logoSrc }}" alt="Logo" class="hospital-logo">
                 <div>
                     <h1 class="hospital-title">{{ $hospital->hospital_name }}</h1>
                     <p class="hospital-tagline">{{ $hospital->tagline }} &bull; {{ $hospital->address }}</p>

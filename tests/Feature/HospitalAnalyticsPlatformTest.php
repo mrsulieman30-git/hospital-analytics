@@ -13,6 +13,7 @@ use App\Services\CrossDepartmentAuditService;
 use App\Services\CutoffComplianceService;
 use App\Services\LabInventoryCatalogService;
 use App\Services\LmsLabReportParserService;
+use App\Services\PdfGeneratorService;
 use App\Services\ReportEditHistoryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -2657,16 +2658,16 @@ class HospitalAnalyticsPlatformTest extends TestCase
         }
     }
 
-    public function test_ui_ux_dashboard_water_cards_categorized_topnav_opposite_flag_overflow_guard_and_4k_draggable_login_lamp(): void
+    public function test_ui_ux_dashboard_water_cards_categorized_topnav_opposite_flag_overflow_guard_and_observatory_login(): void
     {
-        // 1. Login page (unauthenticated) renders 4K architectural vector sconce, movable rig, beaded chain & dt physics
+        // 1. Login page renders Clinical Observatory design (neural particle canvas, 3D prism card, ECG telemetry)
         $loginRes = $this->get(route('login'));
         $loginRes->assertOk()
-            ->assertSee('movable-lamp-rig', false)
-            ->assertSee('onLampPointerDown', false)
-            ->assertSee('onCordPointerDown', false)
-            ->assertSee('rope-beads', false)
-            ->assertSee('sconceBodyGrad', false);
+            ->assertSee('login-constellation-canvas', false)
+            ->assertSee('prism-login-card', false)
+            ->assertSee('ecg-telemetry-path', false)
+            ->assertSee('Authenticate &amp; Enter Workspace', false)
+            ->assertDontSee('movable-lamp-rig', false);
 
         $admin = User::where('role', 'admin')->firstOrFail();
 
@@ -2687,5 +2688,64 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $labFormRes = $this->actingAs($admin)->get(route('reports.create', ['department' => 'laboratory', 'date' => $labDate]));
         $labFormRes->assertOk()
             ->assertSee('w-full min-w-0 overflow-x-clip', false);
+    }
+
+    public function test_structured_a4_vector_pdf_renderer_formats_tables_banners_and_strips_no_print_across_all_departments(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $hospital = HospitalSetting::current();
+        $pdfService = app(PdfGeneratorService::class);
+        $date = now()->subDays(16)->toDateString();
+
+        $departments = [
+            ['slug' => 'pharmacy', 'code' => 'ANL-PHM-01', 'shift' => 'Morning', 'data' => ['section_a' => ['inside_rx_count' => 14, 'outside_rx_count' => 3, 'total_served_rx' => 17, 'total_dispensed_value' => 310.5]]],
+            ['slug' => 'laboratory', 'code' => 'ANL-LAB-04', 'shift' => '24-Hour Daily Summary', 'data' => ['section_a_volume' => ['opd_patients' => 5, 'opd_tests' => 33, 'total_patients' => 5, 'total_tests' => 33], 'section_c_benches_and_quality' => ['haematology' => 12, 'biochemistry' => 21, 'tests' => [['test_name' => 'CBC', 'lab_type' => 'haematology', 'count' => 12]]]]],
+            ['slug' => 'emergency', 'code' => 'ANL-ERD-02', 'shift' => 'Morning', 'data' => ['section_a' => ['total_er_visits' => 22, 'admitted_to_ipd' => 4]]],
+            ['slug' => 'inpatient', 'code' => 'ANL-IPD-03', 'shift' => '24-Hour Daily Summary', 'data' => ['section_a_census' => ['previous_admissions_a' => 18, 'newly_admitted_b' => 4, 'total_discharged_c' => 2, 'referred_out_d' => 0, 'deaths_today_e' => 0, 'current_admissions_f' => 20, 'audit_checks' => ['previous_handover_verified' => true, 'admissions_slips_crosschecked' => true, 'discharge_summaries_signed' => true, 'mortality_certificates_logged' => true]]]],
+            ['slug' => 'reception', 'code' => 'ANL-REC-05', 'shift' => 'Full Day', 'data' => ['section_a' => ['new_opd_registrations' => 19, 'outside_walkins' => 4]]],
+        ];
+
+        foreach ($departments as $dept) {
+            DailyReport::where('department', $dept['slug'])->whereDate('report_date', $date)->delete();
+
+            $report = DailyReport::create([
+                'department' => $dept['slug'],
+                'report_date' => $date,
+                'shift' => $dept['shift'],
+                'form_code' => $dept['code'],
+                'lead_staff_name' => $admin->name,
+                'status' => 'submitted',
+                'created_by' => $admin->id,
+                'submitted_by' => $admin->id,
+                'submitted_at' => now(),
+                'form_data' => $dept['data'],
+            ]);
+
+            $deptForm = DepartmentForm::forSlug($dept['slug']);
+            $html = view('reports.print', [
+                'report' => $report,
+                'hospital' => $hospital,
+                'departmentForm' => $deptForm,
+                'downloadMeta' => [
+                    'downloaded_by' => $admin->name,
+                    'downloaded_at' => now()->format('Y-m-d H:i:s'),
+                    'user_role' => $admin->role,
+                ],
+            ])->render();
+
+            $pdf = $pdfService->renderStructuredA4Pdf($html);
+            $this->assertTrue(str_starts_with($pdf, '%PDF-1.4'));
+            $this->assertStringContainsString('/BaseFont /Helvetica-Bold', $pdf);
+            $this->assertStringContainsString(' re ', $pdf); // Vector boxes & shaded section/table headers
+            $this->assertStringContainsString('Page 1 of ', $pdf);
+            $this->assertStringNotContainsString('Download PDF', $pdf); // .no-print toolbar removed
+            $this->assertStringNotContainsString('Print / Save as PDF', $pdf);
+            $this->assertStringNotContainsString('&bull', $pdf); // Clean decoded entities
+            $this->assertStringNotContainsString('&amp', $pdf);
+
+            $downloadRes = $this->actingAs($admin)->get(route('reports.download', $report));
+            $downloadRes->assertOk()->assertHeader('Content-Type', 'application/pdf');
+            $this->assertTrue(str_starts_with((string) $downloadRes->getContent(), '%PDF-'));
+        }
     }
 }
