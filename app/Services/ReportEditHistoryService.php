@@ -55,22 +55,31 @@ class ReportEditHistoryService
                 if (! is_array($event) || empty($event['changes']) || ! is_array($event['changes'])) {
                     continue;
                 }
-                $totalEditEvents++;
                 $editedAt = (string) ($event['edited_at'] ?? 'Recorded');
                 $editedBy = (string) ($event['edited_by'] ?? 'Hospital Staff');
+                $eventHadMeaningfulChange = false;
                 foreach ($event['changes'] as $dotKey => $change) {
                     if (! is_array($change)) {
                         continue;
                     }
+                    $prev = (string) ($change['previous'] ?? '(empty)');
+                    $curr = (string) ($change['current'] ?? '(empty)');
+                    if ($this->isNoisyLegacyKey((string) $dotKey, $prev, $curr)) {
+                        continue;
+                    }
+                    $eventHadMeaningfulChange = true;
                     $fullKey = str_starts_with((string) $dotKey, 'form_data.') ? (string) $dotKey : "form_data.{$dotKey}";
                     $existingCount = count($perFieldEdits[$fullKey] ?? []);
                     $perFieldEdits[$fullKey][] = [
                         'version' => $existingCount + 1,
                         'edited_at' => $editedAt,
                         'edited_by' => $editedBy,
-                        'previous' => (string) ($change['previous'] ?? '(empty)'),
-                        'current' => (string) ($change['current'] ?? '(empty)'),
+                        'previous' => $prev,
+                        'current' => $curr,
                     ];
+                }
+                if ($eventHadMeaningfulChange) {
+                    $totalEditEvents++;
                 }
             }
         } else {
@@ -205,7 +214,24 @@ class ReportEditHistoryService
     {
         $result = [];
         foreach ($array as $key => $value) {
-            if ($prefix === '' && $key === '_field_edit_history') {
+            if ($prefix === '' && in_array($key, ['_field_edit_history', 'section_f_quality_control'], true)) {
+                continue;
+            }
+            // Summarize Lab catalog test counts cleanly by actual test name rather than 405 indexed test_name/lab_type/count keys
+            if ($prefix === 'section_c_benches_and_quality' && $key === 'tests' && is_array($value)) {
+                foreach ($value as $idx => $testRow) {
+                    if (! is_array($testRow)) {
+                        continue;
+                    }
+                    $tName = trim((string) ($testRow['test_name'] ?? ''));
+                    $cnt = (int) ($testRow['count'] ?? 0);
+                    if ($tName !== '') {
+                        $result["section_c_benches_and_quality.test_{$tName}"] = $cnt;
+                    } elseif ($cnt > 0) {
+                        $result["section_c_benches_and_quality.tests.{$idx}.count"] = $cnt;
+                    }
+                }
+
                 continue;
             }
             $newKey = $prefix === '' ? (string) $key : "{$prefix}.{$key}";
@@ -227,6 +253,11 @@ class ReportEditHistoryService
     {
         if (str_contains($dotKey, 'audit_checks.')) {
             return filter_var($old ?? false, FILTER_VALIDATE_BOOLEAN) === filter_var($new ?? false, FILTER_VALIDATE_BOOLEAN);
+        }
+
+        // Treat missing catalog test vs explicit 0 count as equivalent so untouched Lab tests never trigger hundreds of false diffs
+        if (str_starts_with($dotKey, 'section_c_benches_and_quality.test_') && ($old === null || $old === '' || (int) $old === 0) && ($new === null || $new === '' || (int) $new === 0)) {
+            return true;
         }
 
         $oldStr = trim((string) ($old ?? ''));
@@ -262,6 +293,29 @@ class ReportEditHistoryService
         }
 
         return (string) $value;
+    }
+
+    private function isNoisyLegacyKey(string $dotKey, string $prev, string $curr): bool
+    {
+        $cleanKey = preg_replace('/^form_data\./', '', $dotKey) ?? $dotKey;
+
+        if (str_starts_with($cleanKey, 'section_f_quality_control')) {
+            return true;
+        }
+
+        if (preg_match('/^section_c_benches_and_quality\.tests\.\d+\.(test_name|lab_type)$/', $cleanKey)) {
+            return true;
+        }
+
+        if (preg_match('/^section_c_benches_and_quality\.(tests\.\d+\.count|test_.+)$/', $cleanKey)) {
+            $isPrevZero = in_array(trim($prev), ['', '(empty)', '0'], true);
+            $isCurrZero = in_array(trim($curr), ['', '(empty)', '0'], true);
+            if ($isPrevZero && $isCurrZero) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function humanizeFieldKey(string $fullKey): string

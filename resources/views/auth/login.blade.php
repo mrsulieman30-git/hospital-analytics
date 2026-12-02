@@ -100,22 +100,49 @@
             <span class="dark:text-slate-200">{{ $hospital->hospital_name ?? 'Kaafi Hospitals' }}</span>
         </div>
 
-        <button type="button"
-                id="login-theme-toggle"
-                @click="toggleTheme()"
-                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer"
-                :class="isDark
-                    ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
-                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'"
-                title="Optional Light / Dark Mode">
-            <svg x-show="isDark" x-cloak class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
-            </svg>
-            <svg x-show="!isDark" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-            </svg>
-            <span x-text="isDark ? 'Dark Mode' : 'Light Mode'">Light Mode</span>
-        </button>
+        <div class="flex items-center gap-2">
+            <!-- Single Opposite-Language Flag Switcher -->
+            <button type="button"
+                    @click="$store.app.setLocale($store.app.locale === 'en' ? 'so' : 'en')"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer"
+                    :class="isDark
+                        ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'"
+                    :title="$store.app.locale === 'en' ? 'Switch language to Af-Soomaali (SO)' : 'Switch language to English (EN)'">
+                <svg x-show="$store.app.locale === 'en'" class="w-5 h-3.5 rounded-[2px] shrink-0" viewBox="0 0 36 24" aria-hidden="true">
+                    <rect width="36" height="24" fill="#4189DD"/>
+                    <polygon points="18,4.2 19.76,9.62 25.46,9.62 20.85,12.97 22.61,18.38 18,15.03 13.39,18.38 15.15,12.97 10.54,9.62 16.24,9.62" fill="#FFFFFF"/>
+                </svg>
+                <svg x-show="$store.app.locale === 'so'" x-cloak class="w-5 h-3.5 rounded-[2px] shrink-0" viewBox="0 0 36 24" aria-hidden="true">
+                    <rect width="36" height="24" fill="#B22234"/>
+                    <rect y="2" width="36" height="2" fill="#FFFFFF"/>
+                    <rect y="6" width="36" height="2" fill="#FFFFFF"/>
+                    <rect y="10" width="36" height="2" fill="#FFFFFF"/>
+                    <rect y="14" width="36" height="2" fill="#FFFFFF"/>
+                    <rect y="18" width="36" height="2" fill="#FFFFFF"/>
+                    <rect y="22" width="36" height="2" fill="#FFFFFF"/>
+                    <rect width="16" height="13" fill="#3C3B6E"/>
+                </svg>
+                <span class="font-mono text-[11px]" x-text="$store.app.locale === 'en' ? 'SO' : 'EN'">SO</span>
+            </button>
+
+            <button type="button"
+                    id="login-theme-toggle"
+                    @click="toggleTheme()"
+                    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer"
+                    :class="isDark
+                        ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'"
+                    title="Optional Light / Dark Mode">
+                <svg x-show="isDark" x-cloak class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+                </svg>
+                <svg x-show="!isDark" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+                </svg>
+                <span x-text="isDark ? 'Dark Mode' : 'Light Mode'">Light Mode</span>
+            </button>
+        </div>
     </header>
 
     <!-- MAIN SOLID SPLIT LOGIN CONTAINER -->

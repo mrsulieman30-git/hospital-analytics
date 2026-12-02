@@ -103,26 +103,152 @@
     @endif
 
     @if(!empty($editHistory['fields'] ?? []))
-        <div class="p-4 rounded-2xl bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-400/70 dark:border-yellow-700 text-xs space-y-2.5">
+        @php
+            $historyFieldsList = array_values($editHistory['fields']);
+            $previewFields = array_slice($historyFieldsList, 0, 3);
+            $hiddenFieldsCount = max(0, count($historyFieldsList) - 3);
+            $historySections = collect($historyFieldsList)
+                ->map(fn (array $f): string => trim(explode('›', $f['label'])[0] ?? 'General'))
+                ->unique()
+                ->values()
+                ->all();
+            $historyItemsForJs = array_map(static fn (array $f): array => [
+                'label' => $f['label'],
+                'section' => trim(explode('›', $f['label'])[0] ?? 'General'),
+                'first_previous' => $f['first_previous'],
+                'latest_current' => $f['latest_current'],
+                'edit_count' => $f['edit_count'],
+                'hover_text' => $f['hover_text'],
+                'edits' => $f['edits'],
+            ], $historyFieldsList);
+        @endphp
+        <div x-data="{
+                openDetails: false,
+                search: '',
+                section: 'all',
+                items: @json($historyItemsForJs),
+                get filteredItems() {
+                    const q = (this.search || '').trim().toLowerCase();
+                    return this.items.filter(item => {
+                        if (this.section !== 'all' && item.section !== this.section) return false;
+                        if (!q) return true;
+                        return item.label.toLowerCase().includes(q)
+                            || String(item.first_previous).toLowerCase().includes(q)
+                            || String(item.latest_current).toLowerCase().includes(q);
+                    });
+                }
+             }"
+             class="no-print p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-700/80 text-xs space-y-2.5">
+
+            {{-- Compact 1-Line Summary Header (Never floods the page) --}}
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2 font-bold text-yellow-950 dark:text-yellow-100">
-                    <i data-lucide="history" class="w-4 h-4 text-yellow-600 shrink-0"></i>
-                    <span>Field Edit History &mdash; {{ $editHistory['total_edited_fields'] }} Field(s) Modified Across {{ $editHistory['total_edit_events'] }} Update(s)</span>
-                </div>
-                <span class="text-[11px] font-mono text-yellow-800 dark:text-yellow-300">Hover any yellow badge for full edit timeline</span>
-            </div>
-            <div class="flex flex-wrap gap-2">
-                @foreach($editHistory['fields'] as $fieldInfo)
-                    <span title="{{ $fieldInfo['hover_text'] }}"
-                          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-yellow-200/80 dark:bg-yellow-500/25 border border-yellow-500/70 text-yellow-950 dark:text-yellow-100 font-semibold cursor-help">
-                        <span>{{ $fieldInfo['label'] }}:</span>
-                        <span class="font-mono line-through text-rose-700 dark:text-rose-300">{{ $fieldInfo['first_previous'] }}</span>
-                        <span>&rarr;</span>
-                        <span class="font-mono font-bold">{{ $fieldInfo['latest_current'] }}</span>
-                        @if($fieldInfo['edit_count'] > 1)
-                            <span class="px-1.5 py-0.2 rounded-full bg-yellow-500/30 text-[10px] font-mono">{{ $fieldInfo['edit_count'] }} edits</span>
+                <div class="flex flex-wrap items-center gap-2 min-w-0">
+                    <div class="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                        <i data-lucide="history" class="w-4 h-4"></i>
+                    </div>
+                    <div class="font-bold text-amber-950 dark:text-amber-100">
+                        Field Edit History &mdash; {{ $editHistory['total_edited_fields'] }} Field(s) Modified Across {{ $editHistory['total_edit_events'] }} Update(s)
+                    </div>
+
+                    {{-- Inline Top-3 Preview Chips --}}
+                    <div class="hidden xl:flex flex-wrap items-center gap-1.5">
+                        @foreach($previewFields as $fieldInfo)
+                            <span title="{{ $fieldInfo['hover_text'] }}"
+                                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-200/70 dark:bg-amber-500/20 border border-amber-400/60 text-amber-950 dark:text-amber-100 text-[11px] font-semibold">
+                                <span class="truncate max-w-[140px]">{{ $fieldInfo['label'] }}:</span>
+                                <span class="font-mono line-through text-rose-700 dark:text-rose-300">{{ \Illuminate\Support\Str::limit($fieldInfo['first_previous'], 14) }}</span>
+                                <span>&rarr;</span>
+                                <span class="font-mono font-bold">{{ \Illuminate\Support\Str::limit($fieldInfo['latest_current'], 14) }}</span>
+                            </span>
+                        @endforeach
+                        @if($hiddenFieldsCount > 0)
+                            <span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-200 font-mono text-[10px] font-bold">
+                                +{{ $hiddenFieldsCount }} more
+                            </span>
                         @endif
-                    </span>
+                    </div>
+                </div>
+
+                <button type="button"
+                        @click="openDetails = !openDetails; $nextTick(() => window.refreshIcons && window.refreshIcons())"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shadow-2xs transition cursor-pointer shrink-0">
+                    <i :data-lucide="openDetails ? 'chevron-up' : 'list-filter'" class="w-3.5 h-3.5"></i>
+                    <span x-text="openDetails ? 'Hide Edit Details' : 'Inspect All {{ $editHistory['total_edited_fields'] }} Changes'"></span>
+                </button>
+            </div>
+
+            {{-- Expandable Searchable & Scrollable Edit History Table --}}
+            <div x-show="openDetails" x-cloak x-transition class="pt-2.5 border-t border-amber-300/60 dark:border-amber-800/60 space-y-2.5">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1">
+                        <button type="button" @click="section = 'all'"
+                                class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition"
+                                :class="section === 'all' ? 'bg-amber-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-amber-900 dark:text-amber-200 border border-amber-300/60 dark:border-amber-700'">
+                            All (<span x-text="items.length"></span>)
+                        </button>
+                        @foreach($historySections as $secName)
+                            <button type="button" @click="section = @js($secName)"
+                                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition"
+                                    :class="section === @js($secName) ? 'bg-amber-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-amber-900 dark:text-amber-200 border border-amber-300/60 dark:border-amber-700'">
+                                {{ $secName }}
+                            </button>
+                        @endforeach
+                    </div>
+
+                    <input type="text"
+                           x-model="search"
+                           placeholder="Filter changed fields or values..."
+                           class="px-3 py-1.5 rounded-lg text-xs bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-slate-900 dark:text-white focus:outline-none w-full sm:w-64">
+                </div>
+
+                <div class="max-h-80 overflow-y-auto rounded-xl border border-amber-300/70 dark:border-amber-800 bg-white dark:bg-slate-900">
+                    <table class="w-full text-left border-collapse text-xs">
+                        <thead class="sticky top-0 bg-amber-100/95 dark:bg-slate-800 text-[10px] uppercase tracking-wider text-amber-950 dark:text-amber-200 border-b border-amber-300 dark:border-slate-700">
+                            <tr>
+                                <th class="px-3 py-2 font-bold">Modified Field</th>
+                                <th class="px-3 py-2 font-bold">Original</th>
+                                <th class="px-3 py-2 font-bold">Current</th>
+                                <th class="px-3 py-2 font-bold">Timeline</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-amber-100 dark:divide-slate-800">
+                            <template x-for="(item, idx) in filteredItems" :key="'eh-'+idx">
+                                <tr class="hover:bg-amber-50/50 dark:hover:bg-slate-800/40 align-top">
+                                    <td class="px-3 py-2 font-semibold text-slate-800 dark:text-slate-100">
+                                        <span x-text="item.label"></span>
+                                        <template x-if="item.edit_count > 1">
+                                            <span class="ml-1.5 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-bold"
+                                                  x-text="item.edit_count + ' edits'"></span>
+                                        </template>
+                                    </td>
+                                    <td class="px-3 py-2 font-mono line-through text-rose-700 dark:text-rose-300 break-words max-w-[160px]" x-text="item.first_previous"></td>
+                                    <td class="px-3 py-2 font-mono font-bold text-emerald-700 dark:text-emerald-300 break-words max-w-[160px]" x-text="item.latest_current"></td>
+                                    <td class="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
+                                        <template x-for="ed in item.edits" :key="'ed-'+ed.version">
+                                            <div>
+                                                <span class="font-bold font-mono" x-text="'Edit #' + ed.version"></span>
+                                                <span class="text-slate-400" x-text="'(' + ed.edited_at + ' by ' + ed.edited_by + '):'"></span>
+                                                <span class="font-mono" x-text="ed.previous + ' → ' + ed.current"></span>
+                                            </div>
+                                        </template>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {{-- Keep SEO/SSR accessible summary of top fields for audit & tests --}}
+            <div class="sr-only">
+                @foreach($previewFields as $fieldInfo)
+                    <span>{{ $fieldInfo['label'] }}</span>
+                    @if($fieldInfo['edit_count'] > 1)
+                        <span>{{ $fieldInfo['edit_count'] }} edits</span>
+                    @endif
+                    @foreach($fieldInfo['edits'] as $ed)
+                        <span>Edit #{{ $ed['version'] }}</span>
+                    @endforeach
                 @endforeach
             </div>
         </div>

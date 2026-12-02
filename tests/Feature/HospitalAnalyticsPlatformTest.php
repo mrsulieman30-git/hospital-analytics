@@ -2755,4 +2755,78 @@ class HospitalAnalyticsPlatformTest extends TestCase
             $this->assertTrue(str_starts_with((string) $downloadRes->getContent(), '%PDF-'));
         }
     }
+
+    public function test_lab_edit_history_filters_noisy_catalog_keys_and_renders_compact_collapsible_drawer(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $date = now()->subDays(19)->toDateString();
+        DailyReport::where('department', 'laboratory')->whereDate('report_date', $date)->delete();
+
+        $report = DailyReport::create([
+            'department' => 'laboratory',
+            'report_date' => $date,
+            'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-LAB-04',
+            'lead_staff_name' => $admin->name,
+            'status' => 'submitted',
+            'created_by' => $admin->id,
+            'submitted_by' => $admin->id,
+            'submitted_at' => now(),
+            'form_data' => [
+                'section_a_volume' => ['opd_patients' => 5, 'opd_tests' => 12, 'total_patients' => 5, 'total_tests' => 12],
+                '_field_edit_history' => [
+                    [
+                        'edited_at' => 'Dec 02, 2026 03:00',
+                        'edited_by' => $admin->name,
+                        'changes' => [
+                            'section_a_volume.opd_patients' => ['previous' => '4', 'current' => '5'],
+                            'section_c_benches_and_quality.tests.0.test_name' => ['previous' => '(empty)', 'current' => 'CBC'],
+                            'section_c_benches_and_quality.tests.0.lab_type' => ['previous' => '(empty)', 'current' => 'haematology'],
+                            'section_c_benches_and_quality.tests.0.count' => ['previous' => '(empty)', 'current' => '0'],
+                            'section_f_quality_control.calibrations.0.test_name' => ['previous' => '(empty)', 'current' => 'Glucose'],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $history = app(ReportEditHistoryService::class)->buildFieldEditHistory($report, $admin);
+        $this->assertSame(1, $history['total_edited_fields']);
+        $this->assertArrayHasKey('form_data.section_a_volume.opd_patients', $history['fields']);
+
+        $this->actingAs($admin)->get(route('reports.show', $report))
+            ->assertOk()
+            ->assertSee('Field Edit History')
+            ->assertSee('Inspect All 1 Changes')
+            ->assertSee('max-h-80 overflow-y-auto', false);
+    }
+
+    public function test_bilingual_translation_modules_cover_all_departments_and_login_flag_toggle(): void
+    {
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertSee('Switch language to Af-Soomaali', false);
+
+        foreach ([
+            'resources/js/i18n/core.js',
+            'resources/js/i18n/pharmacy.js',
+            'resources/js/i18n/departments.js',
+            'resources/js/i18n/translator.js',
+        ] as $relPath) {
+            $this->assertFileExists(base_path($relPath));
+        }
+
+        $appJs = (string) file_get_contents(resource_path('js/app.js'));
+        $this->assertStringContainsString('KaafiI18n', $appJs);
+        $this->assertStringContainsString('applyTranslationsToTree', $appJs);
+
+        $deptsJs = (string) file_get_contents(resource_path('js/i18n/departments.js'));
+        $this->assertStringContainsString('emergencyPhrases', $deptsJs);
+        $this->assertStringContainsString('inpatientPhrases', $deptsJs);
+        $this->assertStringContainsString('laboratoryPhrases', $deptsJs);
+
+        $pharmJs = (string) file_get_contents(resource_path('js/i18n/pharmacy.js'));
+        $this->assertStringContainsString('pharmacyPhrases', $pharmJs);
+        $this->assertStringContainsString('receptionPhrases', $pharmJs);
+    }
 }

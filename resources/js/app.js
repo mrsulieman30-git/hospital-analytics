@@ -1,6 +1,7 @@
 import Alpine from 'alpinejs';
 import Chart from 'chart.js/auto';
 import { createIcons, icons } from 'lucide';
+import { applyTranslationsToTree, translatePhrase } from './i18n/translator';
 
 window.Alpine = Alpine;
 window.Chart = Chart;
@@ -174,12 +175,16 @@ Alpine.store('app', {
     setLocale(loc) {
         this.locale = loc === 'so' ? 'so' : 'en';
         localStorage.setItem('hospital_locale', this.locale);
+        window.KaafiI18n?.apply();
     },
 
     t(key, fallback = '') {
         const item = translations[key];
-        if (!item) return fallback || key;
-        if (this.locale === 'so') return item.so || item.en || fallback;
+        if (!item) {
+            const base = fallback || key;
+            return this.locale === 'so' ? translatePhrase(base, 'so') : base;
+        }
+        if (this.locale === 'so') return item.so || item.en || translatePhrase(fallback, 'so');
         return item.en || fallback;
     },
 
@@ -211,6 +216,38 @@ window.t = function(key, fallback) {
     return Alpine.store('app').t(key, fallback);
 };
 
+window.KaafiI18n = (() => {
+    let rafId = null;
+    let isApplying = false;
+
+    function applyNow() {
+        if (isApplying) return;
+        isApplying = true;
+        try {
+            const locale = Alpine.store('app')?.locale || 'en';
+            applyTranslationsToTree(document.body, locale);
+        } finally {
+            isApplying = false;
+        }
+    }
+
+    function schedule() {
+        const locale = Alpine.store('app')?.locale || 'en';
+        if (locale !== 'so') return;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+            rafId = null;
+            applyNow();
+        });
+    }
+
+    return {
+        apply: applyNow,
+        schedule,
+        translate: (str) => translatePhrase(str, Alpine.store('app')?.locale || 'en'),
+    };
+})();
+
 // Initialize Lucide icons on DOM update
 window.refreshIcons = function() {
     createIcons({ icons });
@@ -228,4 +265,13 @@ document.addEventListener('DOMContentLoaded', () => {
     Alpine.store('app').applyTheme();
     Alpine.start();
     createIcons({ icons });
+
+    if (Alpine.store('app').locale === 'so') {
+        window.KaafiI18n.apply();
+    }
+
+    const observer = new MutationObserver(() => {
+        window.KaafiI18n.schedule();
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 });
