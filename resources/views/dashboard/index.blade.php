@@ -853,6 +853,14 @@
                             </span>
                             <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 group-hover:text-white"></i>
                         </a>
+                        <a href="{{ route('lab.search.index') }}"
+                           class="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs font-bold text-slate-900 dark:text-white hover:bg-slate-900 hover:text-white dark:hover:bg-slate-700 transition group">
+                            <span class="flex items-center space-x-2">
+                                <i data-lucide="search" class="w-4 h-4 text-blue-500 group-hover:text-white"></i>
+                                <span>Lab Search Console (QC Std &amp; Divisions)</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 group-hover:text-white"></i>
+                        </a>
                     @endif
                 </div>
             </div>
@@ -1881,15 +1889,22 @@
 
                         <div class="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl p-1">
                             <template x-for="item in filteredCatalog" :key="item.test_name">
-                                <label class="flex items-center justify-between p-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer select-none text-xs">
-                                    <div class="flex items-center gap-2 min-w-0 pr-2">
+                                <div class="flex items-center justify-between p-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs group">
+                                    <label class="flex items-center gap-2 min-w-0 pr-2 cursor-pointer select-none flex-1">
                                         <input type="checkbox" :checked="selectedTests.includes(item.test_name)" @change="toggleTest(item.test_name)" class="w-3.5 h-3.5 rounded text-brand-primary shrink-0 cursor-pointer">
                                         <span class="font-semibold text-slate-800 dark:text-slate-200 truncate" x-text="item.test_name"></span>
+                                    </label>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <button type="button" @click.stop="selectOnlyTest(item.test_name)"
+                                                class="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 rounded bg-brand-primary/10 text-brand-primary font-bold text-[10px] hover:bg-brand-primary hover:text-white transition cursor-pointer"
+                                                title="Chart only this test">
+                                            Only
+                                        </button>
+                                        <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0"
+                                              :style="'background-color: ' + (labTypes[item.lab_type]?.color || '#64748B') + '15; color: ' + (labTypes[item.lab_type]?.color || '#64748B')"
+                                              x-text="item.lab_type_name || item.lab_type"></span>
                                     </div>
-                                    <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0"
-                                          :style="'background-color: ' + (labTypes[item.lab_type]?.color || '#64748B') + '15; color: ' + (labTypes[item.lab_type]?.color || '#64748B')"
-                                          x-text="item.lab_type_name || item.lab_type"></span>
-                                </label>
+                                </div>
                             </template>
                         </div>
 
@@ -1901,6 +1916,7 @@
 
                 <!-- Compact Presets -->
                 <div class="hidden sm:flex items-center gap-1">
+                    <button type="button" @click="quickPreset('all')" class="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold text-[11px] cursor-pointer">All Cumulative</button>
                     <button type="button" @click="quickPreset('top5')" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-[11px] cursor-pointer">Top 5</button>
                     <button type="button" @click="quickPreset('haematology')" class="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold text-[11px] cursor-pointer">Hematology</button>
                     <button type="button" @click="quickPreset('biochemistry')" class="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold text-[11px] cursor-pointer">Biochem</button>
@@ -2632,7 +2648,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return {
             period: initialLabTimeline.period || '1d',
             metric: initialLabTimeline.metric || 'total',
-            selectedTests: initialLabTimeline.tests || ['CBC', 'GLUCOSE (RBS)', 'URINE ANALYSIS', 'TYPHOID IGM/IGG', 'TSH'],
+            selectedTests: (Array.isArray(initialLabTimeline.tests) && initialLabTimeline.tests.length > 0)
+                ? initialLabTimeline.tests
+                : (Array.isArray(initialCatalog) ? initialCatalog.map(t => t.test_name) : []),
             selectedLabType: 'all',
             catalog: initialCatalog,
             labTypes: initialLabTypes,
@@ -2667,6 +2685,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     this.metric = 'total';
                 } else {
                     this.selectedTests = this.catalog.map(t => t.test_name);
+                    this.metric = 'total';
                 }
                 this.fetchData();
             },
@@ -2888,17 +2907,39 @@ document.addEventListener('DOMContentLoaded', () => {
             },
 
             onLabTypeChange() {
+                if (this.selectedLabType === 'all') {
+                    this.selectedTests = this.catalog.map(t => t.test_name);
+                } else {
+                    this.selectedTests = this.catalog
+                        .filter(t => t.lab_type === this.selectedLabType)
+                        .map(t => t.test_name);
+                }
+                this.fetchData();
+            },
+
+            selectOnlyTest(tName) {
+                this.selectedTests = [tName];
+                this.metric = 'multi';
                 this.fetchData();
             },
 
             toggleTest(tName) {
+                if (this.isAllSelected) {
+                    // When all tests are auto-selected in cumulative mode, clicking one test selects it specifically
+                    this.selectedTests = [tName];
+                    this.metric = 'multi';
+                    this.fetchData();
+                    return;
+                }
                 const idx = this.selectedTests.indexOf(tName);
                 if (idx >= 0) {
                     this.selectedTests.splice(idx, 1);
                 } else {
                     this.selectedTests.push(tName);
                 }
-                if (this.metric !== 'multi') {
+                if (this.selectedTests.length === 0) {
+                    this.metric = 'total';
+                } else if (this.metric !== 'multi') {
                     this.metric = 'multi';
                 }
                 this.fetchData();
@@ -2908,6 +2949,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const idx = this.selectedTests.indexOf(tName);
                 if (idx >= 0) {
                     this.selectedTests.splice(idx, 1);
+                    if (this.selectedTests.length === 0) {
+                        this.selectedTests = this.catalog.map(t => t.test_name);
+                        this.metric = 'total';
+                    }
                     this.fetchData();
                 }
             },
@@ -2919,6 +2964,13 @@ document.addEventListener('DOMContentLoaded', () => {
             },
 
             quickPreset(preset) {
+                if (preset === 'all') {
+                    this.selectedLabType = 'all';
+                    this.selectedTests = this.catalog.map(t => t.test_name);
+                    this.metric = 'total';
+                    this.fetchData();
+                    return;
+                }
                 if (preset === 'top5') {
                     this.selectedTests = ['CBC', 'GLUCOSE (RBS)', 'URINE ANALYSIS', 'TYPHOID IGM/IGG', 'TSH'];
                 } else if (preset === 'haematology') {

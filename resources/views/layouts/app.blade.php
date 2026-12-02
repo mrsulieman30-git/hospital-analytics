@@ -131,6 +131,11 @@
                             <i data-lucide="file-spreadsheet" class="w-4 h-4" style="color: var(--hc-info);"></i>
                             <span>Master QC Report</span>
                         </a>
+                        <a href="{{ route('lab.search.index') }}"
+                           class="dropdown-item" @click="open = false">
+                            <i data-lucide="search" class="w-4 h-4" style="color: var(--color-primary);"></i>
+                            <span>Lab Search Console</span>
+                        </a>
                     @endif
                     @if($canSeeAllDepartments || ($user && $user->department === 'emergency'))
                         <a href="{{ route('reports.create', ['department' => 'emergency']) }}"

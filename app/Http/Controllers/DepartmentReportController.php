@@ -238,6 +238,11 @@ class DepartmentReportController extends Controller
             : ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name);
 
         if ($report) {
+            if ($isSubmitting && in_array($report->status, ['submitted', 'approved'], true)) {
+                return redirect()->route('reports.show', $report)
+                    ->with('warning', 'This report has already been submitted and is frozen to prevent duplicate submissions.');
+            }
+
             $oldData = is_array($report->form_data) ? $report->form_data : [];
             $editorLabel = $isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : $user->name;
             $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $validated['form_data'], $editorLabel);
@@ -488,6 +493,11 @@ class DepartmentReportController extends Controller
         $user = Auth::user();
         if (! $user->canAccessDepartment($report->department)) {
             abort(403, 'Unauthorized department access.');
+        }
+
+        if ($report->status === 'approved' && ! $user->isAnalyticsOfficer()) {
+            return redirect()->route('reports.show', $report)
+                ->with('warning', 'This report has already been approved and is locked against resubmission.');
         }
 
         $validated = $request->validate([

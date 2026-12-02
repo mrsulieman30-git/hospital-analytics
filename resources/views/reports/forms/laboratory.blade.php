@@ -1365,6 +1365,7 @@ function laboratoryReportForm() {
         }
     },
     // Autosave State & Methods
+    alreadySubmitted: {{ in_array($report?->status ?? null, ['submitted', 'approved'], true) ? 'true' : 'false' }},
     openA4Preview: false,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
@@ -1503,6 +1504,9 @@ function laboratoryReportForm() {
     },
 
     submitAndApprove() {
+        if (this.alreadySubmitted) {
+            return;
+        }
         this.clearAutosave();
         const form = document.getElementById('lab-submit-form');
         if (form) {
@@ -1652,9 +1656,12 @@ function laboratoryReportForm() {
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span class="hidden sm:inline">Save Draft</span>
                     </button>
-                    <button type="button" @click="submitAndApprove()" class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold" title="Submit official report for Analytics Audit">
-                        <i data-lucide="send" class="w-3.5 h-3.5"></i>
-                        <span>Submit Report</span>
+                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                            class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold"
+                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
+                            :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'">
+                        <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
+                        <span x-text="alreadySubmitted ? 'Already Submitted' : 'Submit Report'">Submit Report</span>
                     </button>
                 </div>
             </div>
@@ -1731,6 +1738,10 @@ function laboratoryReportForm() {
                     <i data-lucide="flask-conical" class="w-3 h-3"></i>
                     <span>Standalone QC Portal &rarr;</span>
                 </a>
+                <a href="{{ route('lab.search.index') }}" class="hc-badge hc-badge-info text-xs py-0.5 hover:opacity-85 transition" title="Search Lab Operations, QC Std Readings & Inventory">
+                    <i data-lucide="search" class="w-3 h-3"></i>
+                    <span>Lab Search Console &rarr;</span>
+                </a>
             </div>
         </div>
 
@@ -1772,6 +1783,15 @@ function laboratoryReportForm() {
                 <span x-show="receivedSupplies.length > 0" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 font-bold"
                       x-text="receivedSupplies.length + ' received'"></span>
             </button>
+
+            <a href="{{ route('lab.search.index') }}"
+               class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
+               style="color: var(--hc-text-muted); background: var(--hc-surface-alt);"
+               title="Open Laboratory Close-Match Search Console">
+                <i data-lucide="search" class="w-3.5 h-3.5 text-blue-500"></i>
+                <span>Search Console</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-300 font-bold">QC Std</span>
+            </a>
         </div>
 
     </div>
@@ -2110,9 +2130,11 @@ function laboratoryReportForm() {
                         <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
                         <span>Back to Edit</span>
                     </button>
-                    <button type="button" @click="submitAndApprove()" class="btn btn-primary btn-sm font-bold">
-                        <i data-lucide="check-circle" class="w-4 h-4"></i>
-                        <span>Approve &amp; Submit Official Report</span>
+                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                            class="btn btn-primary btn-sm font-bold"
+                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''">
+                        <i :data-lucide="alreadySubmitted ? 'lock' : 'check-circle'" class="w-4 h-4"></i>
+                        <span x-text="alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report'">Approve &amp; Submit Official Report</span>
                     </button>
                     <button type="button" @click="openA4Preview = false" class="btn btn-ghost btn-sm text-[var(--hc-text-muted)]">
                         <i data-lucide="x" class="w-4 h-4"></i>
@@ -2366,9 +2388,11 @@ function laboratoryReportForm() {
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span>Save as Draft</span>
                     </button>
-                    <button type="button" @click="submitAndApprove()" class="btn btn-primary font-bold">
-                        <i data-lucide="send" class="w-4 h-4"></i>
-                        <span>Approve &amp; Submit Official Report</span>
+                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                            class="btn btn-primary font-bold"
+                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''">
+                        <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-4 h-4"></i>
+                        <span x-text="alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report'">Approve &amp; Submit Official Report</span>
                     </button>
                 </div>
             </div>

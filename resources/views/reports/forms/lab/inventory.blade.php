@@ -165,9 +165,12 @@
                     <i data-lucide="save" class="w-3.5 h-3.5"></i>
                     <span>Save Draft</span>
                 </button>
-                <button type="button" @click="submitAndApprove()" class="btn btn-primary btn-xs py-1.5 px-3 font-bold">
-                    <i data-lucide="send" class="w-3.5 h-3.5"></i>
-                    <span>Submit Report</span>
+                <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                        class="btn btn-primary btn-xs py-1.5 px-3 font-bold"
+                        :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
+                        :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'">
+                    <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
+                    <span x-text="alreadySubmitted ? 'Already Submitted' : 'Submit Report'">Submit Report</span>
                 </button>
             </div>
         </div>

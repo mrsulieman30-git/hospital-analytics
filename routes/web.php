@@ -7,6 +7,7 @@ use App\Http\Controllers\DepartmentReportController;
 use App\Http\Controllers\FormBuilderController;
 use App\Http\Controllers\HospitalSettingsController;
 use App\Http\Controllers\LabQcController;
+use App\Http\Controllers\LabSearchController;
 use App\Http\Controllers\SopPortalController;
 use App\Http\Controllers\SuperAdminAiController;
 use App\Http\Controllers\UserManagementController;
@@ -61,6 +62,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/{qcReport}', [LabQcController::class, 'show'])->name('show');
         Route::get('/{qcReport}/print', [LabQcController::class, 'print'])->name('print');
         Route::get('/{qcReport}/download', [LabQcController::class, 'download'])->name('download');
+    });
+
+    // Laboratory Department Close-Match Search Console
+    Route::prefix('laboratory/search')->name('lab.search.')->group(function () {
+        Route::get('/', [LabSearchController::class, 'index'])->name('index');
+        Route::get('/query', [LabSearchController::class, 'query'])->name('query');
     });
 
     // Governance: Audit Trail Explorer

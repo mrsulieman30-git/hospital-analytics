@@ -448,6 +448,7 @@ function inpatientReportForm() {
         },
 
         // Autosave State & Methods
+        alreadySubmitted: {{ in_array($report?->status ?? null, ['submitted', 'approved'], true) ? 'true' : 'false' }},
         openA4Preview: false,
         autosaveStatus: 'idle',
         lastAutosavedAt: null,
@@ -559,6 +560,9 @@ function inpatientReportForm() {
         },
 
         submitAndApprove() {
+            if (this.alreadySubmitted) {
+                return;
+            }
             if (this.calculatedEndingF < 0 || this.currentCensusF < 0) {
                 this.censusErrorField = 'currentCensusF';
                 this.censusErrorMessage = 'Cannot submit: Current Admissions (6:00 AM Shift Handover) must be 0 or above.';
@@ -722,9 +726,12 @@ function inpatientReportForm() {
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span class="hidden sm:inline">Save Draft</span>
                     </button>
-                    <button type="button" @click="submitAndApprove()" class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold" title="Submit official report for Analytics Audit">
-                        <i data-lucide="send" class="w-3.5 h-3.5"></i>
-                        <span>Submit Report</span>
+                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                            class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold"
+                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
+                            :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'">
+                        <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
+                        <span x-text="alreadySubmitted ? 'Already Submitted' : 'Submit Report'">Submit Report</span>
                     </button>
                 </div>
             </div>
@@ -1521,7 +1528,10 @@ function inpatientReportForm() {
                 </div>
                 <div class="flex items-center gap-2">
                     <button type="button" @click="openA4Preview = false" class="btn btn-secondary btn-sm">Back to Edit</button>
-                    <button type="button" @click="submitAndApprove()" class="btn btn-primary btn-sm font-bold">Approve &amp; Submit Official Report</button>
+                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                            class="btn btn-primary btn-sm font-bold"
+                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
+                            x-text="alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report'">Approve &amp; Submit Official Report</button>
                 </div>
             </div>
 
@@ -1633,7 +1643,10 @@ function inpatientReportForm() {
             <div class="px-6 py-3.5 bg-[var(--hc-surface)] border-t border-[var(--hc-border)] flex items-center justify-end gap-2 shrink-0 text-xs">
                 <button type="button" @click="openA4Preview = false" class="btn btn-secondary">Edit Form</button>
                 <button type="button" @click="saveDraft()" class="btn btn-secondary">Save as Draft</button>
-                <button type="button" @click="submitAndApprove()" class="btn btn-primary font-bold">Approve &amp; Submit Official Report</button>
+                <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                        class="btn btn-primary font-bold"
+                        :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
+                        x-text="alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report'">Approve &amp; Submit Official Report</button>
             </div>
         </div>
     </div>

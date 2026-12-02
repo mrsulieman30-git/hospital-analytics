@@ -101,8 +101,8 @@ class DashboardController extends Controller
         // Trend series for Chart.js matching filtered period
         $weeklyTrend = $this->kpiService->getWeeklyTrend($startDate, $endDate);
 
-        // Universal Live Lab Tests Stock Market Chart initial payload (Google Finance 1D default)
-        $labTestTimeline = $this->lmsParser->getTimelineData('1d', ['CBC', 'GLUCOSE (RBS)', 'URINE ANALYSIS', 'TYPHOID IGM/IGG', 'TSH'], 'total');
+        // Universal Live Lab Tests Stock Market Chart initial payload (all tests selected -> single cumulative curve)
+        $labTestTimeline = $this->lmsParser->getTimelineData('1d', ['ALL'], 'total');
         $labCatalog = LmsLabReportParserService::getFormattedCatalog();
         $labTypesMeta = LmsLabReportParserService::LAB_TYPES;
         $deptConflicts = ($isRestricted && $userDepartmentSlug)
@@ -147,7 +147,7 @@ class DashboardController extends Controller
     {
         $period = (string) $request->query('period', 'week');
         $metric = (string) $request->query('metric', 'total');
-        $rawTests = $request->query('tests', 'CBC,GLUCOSE (RBS),URINE ANALYSIS,TYPHOID IGM/IGG,TSH');
+        $rawTests = $request->query('tests', 'ALL');
 
         $selectedTests = is_array($rawTests)
             ? $rawTests

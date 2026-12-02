@@ -12,6 +12,7 @@ use App\Services\AnalyticsKpiService;
 use App\Services\CrossDepartmentAuditService;
 use App\Services\CutoffComplianceService;
 use App\Services\LabInventoryCatalogService;
+use App\Services\LmsLabReportParserService;
 use App\Services\ReportEditHistoryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -2438,5 +2439,221 @@ class HospitalAnalyticsPlatformTest extends TestCase
         // 5. Daily Analytics KPI stays completely separated from standalone QC reports
         $kpis = app(AnalyticsKpiService::class)->getMetricsForPeriod('2026-11-10', '2026-11-15');
         $this->assertSame(0, $kpis['laboratory']['qc_calibrations']);
+    }
+
+    public function test_lab_search_console_defaults_to_qc_std_readings_with_close_match_and_division_filters(): void
+    {
+        $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
+        $pharmacyUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
+
+        $qcReport = QcReport::create([
+            'report_code' => 'QC-20261118-001',
+            'report_date' => '2026-11-18',
+            'shift_label' => 'Morning QC',
+            'lead_staff_name' => $labUser->name,
+            'status' => 'submitted',
+            'created_by' => $labUser->id,
+            'submitted_at' => now(),
+        ]);
+
+        QcRun::create([
+            'qc_report_id' => $qcReport->id,
+            'test_name' => 'Blood Glucose (Fasting / Random)',
+            'analyzer' => 'Mindray BA 88A',
+            'standard_absorption' => 0.385,
+            'measured_absorption' => 0.391,
+            'deviation_percent' => 1.56,
+            'qc_status' => 'passed',
+            'calibrator_lot' => 'CAL-26-88',
+            'run_at' => '2026-11-18 09:30:00',
+            'comparison_text' => 'Baseline QC run for Blood Glucose.',
+            'pattern_type' => 'stable',
+            'pattern_analysis' => 'Stable within control.',
+        ]);
+
+        DailyReport::create([
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => '2026-11-18',
+            'shift' => '24-Hour Daily Summary',
+            'lead_staff_name' => $labUser->name,
+            'status' => 'submitted',
+            'created_by' => $labUser->id,
+            'submitted_at' => now(),
+            'form_data' => [
+                'section_a_volume' => ['total_tests' => 45, 'total_patients' => 12],
+                'section_c_benches_and_quality' => [
+                    'tests' => [
+                        ['test_name' => 'CBC', 'lab_type' => 'haematology', 'count' => 25],
+                        ['test_name' => 'GLUCOSE (RBS)', 'lab_type' => 'biochemistry', 'count' => 20],
+                    ],
+                ],
+                'section_d_nil_items' => [
+                    'items' => [
+                        ['item_name' => 'Vitamin B12 Kit', 'bench' => 'Hormones', 'reason' => 'Stockout', 'expected_restock' => '2026-11-22'],
+                    ],
+                ],
+                'section_e_lab_operations' => [
+                    'shift_handover' => [
+                        'incoming_staff' => 'Technologist Hassan',
+                        'shift_notes' => 'Pending hemolyzed specimen recollection for patient P-401',
+                        'urgency_level' => 'attention',
+                    ],
+                    'incomplete_tests' => [
+                        [
+                            'test_name' => 'Serum Electrolytes',
+                            'patient_name' => 'Amina Warsame',
+                            'patient_id' => 'P-401',
+                            'sample_id' => 'RL-908',
+                            'analyzer' => 'ISE Electrolyte Pro',
+                            'reason' => 'Hemolyzed sample requiring recollection',
+                            'action_taken' => 'Ward nurse notified',
+                            'urgency' => 'stat',
+                        ],
+                    ],
+                ],
+                'section_g_inventory' => [
+                    'received_items' => [
+                        [
+                            'item_name' => 'Mindray Diluent 20L Pack',
+                            'category' => 'Hematology',
+                            'brand' => 'Mindray',
+                            'quantity' => 4,
+                            'unit' => 'Can',
+                            'lot_number' => 'LOT-DIL-991',
+                            'supplier' => 'SomMed Diagnostics',
+                            'storage_condition' => 'Room Temp',
+                            'inspection_status' => 'Accepted',
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        // 1. Restricted non-lab user receives 403
+        $this->actingAs($pharmacyUser)->get(route('lab.search.index'))->assertForbidden();
+
+        // 2. Default Console opens with QC & Std Readings active
+        $this->actingAs($labUser)->get(route('lab.search.index'))
+            ->assertOk()
+            ->assertSee('Laboratory Department Search Console')
+            ->assertSee('Blood Glucose (Fasting / Random)');
+
+        // 3. Close-match numeric search (0.38 finds Std Abs 0.385 without requiring exact float match)
+        $numericRes = $this->actingAs($labUser)->getJson(route('lab.search.query', ['q' => '0.38']))
+            ->assertOk()
+            ->assertJsonPath('division', 'qc')
+            ->assertJsonPath('qc_focus', 'std_readings');
+        $titlesNumeric = collect($numericRes->json('results'))->pluck('title')->all();
+        $this->assertContains('Blood Glucose (Fasting / Random)', $titlesNumeric);
+
+        // 4. Typo / fuzzy close-match search ("cretnin" matches "Serum Creatinine (Jaffe Kinetic)")
+        $fuzzyRes = $this->actingAs($labUser)->getJson(route('lab.search.query', ['q' => 'cretnin', 'division' => 'qc']))->assertOk();
+        $titlesFuzzy = collect($fuzzyRes->json('results'))->pluck('title')->all();
+        $this->assertContains('Serum Creatinine (Jaffe Kinetic)', $titlesFuzzy);
+
+        // 5. Operations division filter finds close-matched incomplete test ("recollec" -> recollection)
+        $opsRes = $this->actingAs($labUser)->getJson(route('lab.search.query', ['q' => 'recollec', 'division' => 'operations']))->assertOk();
+        $opsTitles = collect($opsRes->json('results'))->pluck('title')->implode(' | ');
+        $this->assertStringContainsString('Amina Warsame', $opsTitles);
+
+        // 6. Inventory division filter finds close-matched reagents & nil stockouts ("dilunt" -> Diluent)
+        $invRes = $this->actingAs($labUser)->getJson(route('lab.search.query', ['q' => 'dilunt', 'division' => 'inventory']))->assertOk();
+        $invTitles = collect($invRes->json('results'))->pluck('title')->all();
+        $this->assertContains('Mindray Diluent 20L Pack', $invTitles);
+    }
+
+    public function test_dashboard_lab_chart_automatically_selects_all_tests_cumulative_and_allows_specific_test_selection(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+
+        // 1. Dashboard loads Lab chart with all tests selected in single cumulative ('total') mode
+        $dashRes = $this->actingAs($admin)->get(route('dashboard'));
+        $dashRes->assertOk()
+            ->assertSee('All Laboratory Diagnostic Tests Volume');
+
+        // 2. Default API call (no tests query param) returns all catalog tests and 1 cumulative dataset
+        $allCatalogCount = count(LmsLabReportParserService::MASTER_TEST_CATALOG);
+        $defaultJson = $this->actingAs($admin)->getJson(route('analytics.lab-tests.chart', ['period' => '1d', 'metric' => 'total']))->assertOk();
+        $this->assertCount($allCatalogCount, $defaultJson->json('tests'));
+        $this->assertCount(1, $defaultJson->json('timeline.datasets'));
+        $this->assertSame('All Laboratory Diagnostic Tests Volume', $defaultJson->json('timeline.datasets.0.label'));
+
+        // 3. Selecting specific tests plots only those selected tests
+        $specificJson = $this->actingAs($admin)->getJson(route('analytics.lab-tests.chart', [
+            'period' => '5d',
+            'metric' => 'multi',
+            'tests' => 'CBC,TSH',
+        ]))->assertOk();
+        $this->assertSame(['CBC', 'TSH'], $specificJson->json('tests'));
+        $labels = collect($specificJson->json('timeline.datasets'))->pluck('label')->all();
+        $this->assertSame(['CBC', 'TSH'], $labels);
+    }
+
+    public function test_submitted_reports_freeze_review_and_submit_buttons_across_all_departments_and_block_duplicate_store(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $date = now()->toDateString();
+
+        $departments = [
+            ['slug' => 'pharmacy', 'code' => 'ANL-PHM-01', 'shift' => 'Morning', 'data' => ['section_a' => ['inside_rx_count' => 10]]],
+            ['slug' => 'laboratory', 'code' => 'ANL-LAB-04', 'shift' => '24-Hour Daily Summary', 'data' => ['section_a_volume' => ['total_tests' => 20]]],
+            ['slug' => 'emergency', 'code' => 'ANL-ERD-02', 'shift' => 'Morning', 'data' => ['section_a' => ['total_er_visits' => 15]]],
+            ['slug' => 'inpatient', 'code' => 'ANL-IPD-03', 'shift' => '24-Hour Daily Summary', 'data' => [
+                'section_a_census' => [
+                    'previous_admissions_a' => 10,
+                    'newly_admitted_b' => 2,
+                    'total_discharged_c' => 1,
+                    'referred_out_d' => 0,
+                    'deaths_today_e' => 0,
+                    'current_admissions_f' => 11,
+                    'audit_checks' => [
+                        'previous_handover_verified' => true,
+                        'admissions_slips_crosschecked' => true,
+                        'discharge_summaries_signed' => true,
+                        'mortality_certificates_logged' => true,
+                    ],
+                ],
+                'section_c_maternity' => ['nvd_normal_delivery' => 0, 'c_section_delivery' => 0, 'newborn_male' => 0, 'newborn_female' => 0],
+            ]],
+            ['slug' => 'reception', 'code' => 'ANL-REC-05', 'shift' => 'Full Day', 'data' => ['section_a' => ['new_opd' => 12]]],
+        ];
+
+        foreach ($departments as $dept) {
+            DailyReport::where('department', $dept['slug'])->whereDate('report_date', $date)->delete();
+
+            $this->actingAs($admin)->post(route('reports.store'), [
+                'department' => $dept['slug'],
+                'form_code' => $dept['code'],
+                'report_date' => $date,
+                'shift' => $dept['shift'],
+                'status' => 'submitted',
+                'form_data' => $dept['data'],
+            ])->assertSessionHasNoErrors()->assertRedirect();
+
+            $submittedReport = DailyReport::where('department', $dept['slug'])
+                ->whereDate('report_date', $date)
+                ->where('shift', $dept['shift'])
+                ->firstOrFail();
+
+            // Edit view freezes Review & Submit buttons across every department
+            $this->actingAs($admin)->get(route('reports.edit', $submittedReport))
+                ->assertOk()
+                ->assertSee('alreadySubmitted: true', false)
+                ->assertSee('data-submitted-frozen="1"', false)
+                ->assertSee('Review &amp; Submit Frozen', false);
+
+            // Re-POSTing store() with status=submitted on same department/date/shift is blocked
+            $dupRes = $this->actingAs($admin)->post(route('reports.store'), [
+                'department' => $dept['slug'],
+                'form_code' => $dept['code'],
+                'report_date' => $date,
+                'shift' => $dept['shift'],
+                'status' => 'submitted',
+                'form_data' => $dept['data'],
+            ]);
+            $dupRes->assertRedirect(route('reports.show', $submittedReport));
+            $dupRes->assertSessionHas('warning');
+        }
     }
 }

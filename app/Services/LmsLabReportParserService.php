@@ -590,11 +590,9 @@ class LmsLabReportParserService
             ->get()
             ->keyBy(fn ($r) => Carbon::parse($r->report_date)->toDateString());
 
-        // Support 'ALL' token or empty
+        // Support 'ALL' token or empty (auto-select all catalog tests for cumulative view)
         $allCatalogTests = array_keys(self::MASTER_TEST_CATALOG);
-        if (empty($selectedTests)) {
-            $selectedTests = ['CBC', 'GLUCOSE (RBS)', 'URINE ANALYSIS', 'TYPHOID IGM/IGG', 'TSH'];
-        } elseif (in_array('ALL', $selectedTests, true) || $selectedTests === ['ALL']) {
+        if (empty($selectedTests) || in_array('ALL', $selectedTests, true) || $selectedTests === ['ALL']) {
             if ($labTypeFilter && $labTypeFilter !== 'all') {
                 $selectedTests = [];
                 foreach (self::MASTER_TEST_CATALOG as $tName => $tKey) {

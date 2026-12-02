@@ -94,6 +94,11 @@
                         <span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 font-mono text-[10px]">
                             {{ $historyDate }} &bull; {{ $shift ?? '' }}
                         </span>
+                        @if(in_array($report?->status ?? null, ['submitted', 'approved'], true))
+                            <span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 font-bold text-[10px]">
+                                {{ strtoupper((string) $report->status) }} &bull; Review &amp; Submit Frozen
+                            </span>
+                        @endif
                         <template x-if="editedFieldsCount > 0">
                             <span class="px-2 py-0.5 rounded-full bg-yellow-300/70 dark:bg-yellow-500/25 text-yellow-950 dark:text-yellow-200 border border-yellow-500/50 font-bold text-[10px]">
                                 <span x-text="editedFieldsCount"></span> Edited Field(s) Highlighted Yellow (Hover for History)
@@ -393,11 +398,14 @@ window.KaafiReportHistoryGuard = window.KaafiReportHistoryGuard || (() => {
             }
         });
 
-        // Update submit/draft labels safely
+        // Update submit/draft labels safely & enforce freeze on already-submitted Review/Submit controls
         root.querySelectorAll('button').forEach((btn) => {
             const clickAttr = btn.getAttribute('@click') || '';
             if (clickAttr.includes('openA4Preview = false') || clickAttr.includes('openA4Preview=false')) {
                 btn.setAttribute('data-freeze-exempt', 'true');
+            }
+            if (btn.hasAttribute('data-submitted-frozen') && btn.disabled) {
+                btn.setAttribute('aria-disabled', 'true');
             }
         });
     }

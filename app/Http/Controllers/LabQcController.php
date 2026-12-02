@@ -310,6 +310,8 @@ class LabQcController extends Controller
 
     private function authorizeQcAccess(): User
     {
+        LabQcAnalysisService::ensureQcTablesExist();
+
         /** @var User $user */
         $user = Auth::user();
         if (! $user->canAccessDepartment('laboratory')) {

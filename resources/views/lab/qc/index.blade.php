@@ -236,6 +236,10 @@ function standaloneQcForm() {
                 <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
                 <span>Daily Lab Report</span>
             </a>
+            <a href="{{ route('lab.search.index') }}" class="btn btn-secondary btn-xs py-1.5 px-3">
+                <i data-lucide="search" class="w-3.5 h-3.5 text-blue-500"></i>
+                <span>Search Console</span>
+            </a>
             <a href="{{ route('lab.qc.master') }}" class="btn btn-secondary btn-xs py-1.5 px-3 font-bold text-[var(--color-primary)]">
                 <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
                 <span>Master QC Report ({{ count($neverQcdTests) }} Never QC'd)</span>
