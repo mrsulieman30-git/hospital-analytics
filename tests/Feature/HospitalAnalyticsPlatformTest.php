@@ -2656,4 +2656,36 @@ class HospitalAnalyticsPlatformTest extends TestCase
             $dupRes->assertSessionHas('warning');
         }
     }
+
+    public function test_ui_ux_dashboard_water_cards_categorized_topnav_opposite_flag_overflow_guard_and_4k_draggable_login_lamp(): void
+    {
+        // 1. Login page (unauthenticated) renders 4K architectural vector sconce, movable rig, beaded chain & dt physics
+        $loginRes = $this->get(route('login'));
+        $loginRes->assertOk()
+            ->assertSee('movable-lamp-rig', false)
+            ->assertSee('onLampPointerDown', false)
+            ->assertSee('onCordPointerDown', false)
+            ->assertSee('rope-beads', false)
+            ->assertSee('sconceBodyGrad', false);
+
+        $admin = User::where('role', 'admin')->firstOrFail();
+
+        // 2. Admin Dashboard renders categorized topnav, single opposite-language flag switcher, overflow-x-clip, and water card expand modal
+        $dashRes = $this->actingAs($admin)->get(route('dashboard'));
+        $dashRes->assertOk()
+            ->assertSee('Reports &amp; Audit', false)
+            ->assertSee('overflow-x-clip', false)
+            ->assertSee('dashboard-kpi-grid', false)
+            ->assertSee('water-modal-backdrop', false)
+            ->assertSee('dashboard-card-expand', false)
+            ->assertSee('Switch language to Af-Soomaali', false)
+            ->assertSee('#4189DD', false);
+
+        // 3. Department create form roots also enforce overflow-x-clip
+        $labDate = now()->subDays(14)->toDateString();
+        DailyReport::where('department', 'laboratory')->whereDate('report_date', $labDate)->delete();
+        $labFormRes = $this->actingAs($admin)->get(route('reports.create', ['department' => 'laboratory', 'date' => $labDate]));
+        $labFormRes->assertOk()
+            ->assertSee('w-full min-w-0 overflow-x-clip', false);
+    }
 }

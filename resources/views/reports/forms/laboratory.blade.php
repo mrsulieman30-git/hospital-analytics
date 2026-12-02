@@ -1547,7 +1547,7 @@ function laboratoryReportForm() {
      @change.debounce.1000ms="performAutosave()"
      x-on:switch-lab-tab.window="setSection($event.detail)"
      @focus.window="refreshReceptionOutsideSync()"
-     class="max-w-7xl mx-auto space-y-6">
+     class="max-w-7xl w-full min-w-0 overflow-x-clip mx-auto space-y-6">
     @include('reports.forms.partials.autosave-sync')
     @include('reports.forms.partials.history-freeze-and-audit', [
         'departmentSlug' => 'laboratory',

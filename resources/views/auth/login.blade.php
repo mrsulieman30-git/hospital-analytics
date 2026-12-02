@@ -68,12 +68,17 @@
             color: rgba(255, 255, 255, 0.55);
         }
 
-        /* Lamp Trapezoid Geometry */
-        .lamp-trapezoid {
-            clip-path: polygon(10% 0%, 90% 0%, 100% 100%, 0% 100%);
+        /* Crisp Draggable Lamp & Cord Cursors */
+        .lamp-mover {
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+            will-change: transform;
+        }
+        .lamp-mover:active, .lamp-mover.is-moving-lamp {
+            cursor: grabbing;
         }
 
-        /* Pull Cord Handle Cursor */
         .cord-grabber {
             cursor: grab;
             touch-action: none;
@@ -84,14 +89,13 @@
             cursor: grabbing;
         }
 
-        /* Pulse glow animation for cord hint */
         @keyframes cordHintPulse {
             0%, 100% { opacity: 0.85; transform: translateY(0); }
             50% { opacity: 1; transform: translateY(3px); }
         }
 
         .cord-hint-anim {
-            animation: cordHintPulse 2s infinite ease-in-out;
+            animation: cordHintPulse 2.2s infinite ease-in-out;
         }
     </style>
 </head>
@@ -102,138 +106,220 @@
     <!-- LAYER 1: Dark Navy Brick Wall Base (Always underneath) -->
     <div class="fixed inset-0 brick-wall-dark z-0 pointer-events-none"></div>
 
-    <!-- LAYER 2: Lit Brick Wall with Warm Downward Spotlight Cone (Fades smoothly on light toggle) -->
-    <div class="fixed inset-0 brick-wall-lit z-0 pointer-events-none transition-opacity duration-600 ease-out"
-         :style="'opacity: ' + (lightOn ? '1' : '0')"></div>
+    <!-- LAYER 2: Lit Brick Wall with Warm Downward Spotlight Cone (Follows beamIntensity smoothly) -->
+    <div class="fixed inset-0 brick-wall-lit z-0 pointer-events-none will-change-[opacity]"
+         :style="'opacity: ' + beamIntensity.toFixed(3)"></div>
 
-    <!-- LAYER 3: Volumetric Radiant Ambient Bloom (Behind form) -->
-    <div class="fixed inset-0 z-0 pointer-events-none flex items-center justify-center overflow-hidden transition-opacity duration-700 ease-out"
-         :style="'opacity: ' + (lightOn ? '0.85' : '0')">
-        <div class="w-[560px] h-[480px] rounded-full bg-radial from-amber-200/25 via-amber-400/10 to-transparent blur-3xl -translate-y-8"></div>
+    <!-- LAYER 3: Dynamic 4K Radial Ambient Bloom tracking the movable Lamp position -->
+    <div class="fixed inset-0 z-0 pointer-events-none overflow-hidden will-change-[opacity]"
+         :style="'opacity: ' + (beamIntensity * 0.92).toFixed(3)">
+        <div class="absolute w-[620px] h-[540px] rounded-full blur-3xl -translate-x-1/2"
+             :style="`left: ${lampX + 120}px; top: ${lampY + 40}px; background: radial-gradient(circle, rgba(254, 240, 138, 0.30) 0%, rgba(245, 158, 11, 0.12) 45%, transparent 72%);`"></div>
     </div>
 
-    <!-- TOP BAR: Clean Minimalist Header (Top-left logo removed as requested) -->
-    <header class="relative z-20 w-full px-5 py-2 sm:px-8 flex items-center justify-end shrink-0">
-        <!-- Light Status Badge (Clickable alternative to the rope switch) -->
+    <!-- TOP BAR: Minimalist Status & Reposition Reset -->
+    <header class="relative z-20 w-full px-5 py-2.5 sm:px-8 flex items-center justify-end gap-2 shrink-0">
+        <button type="button"
+                x-show="lampMoved"
+                x-cloak
+                @click="resetLampPosition()"
+                class="px-2.5 py-1 rounded-full text-[11px] font-mono backdrop-blur-md border border-white/15 bg-slate-900/55 text-slate-200 hover:bg-slate-800/80 transition cursor-pointer">
+            Center Switch
+        </button>
         <button type="button" 
                 @click="triggerPull()"
-                class="px-2.5 py-1 rounded-full text-xs font-mono backdrop-blur-md border transition-all duration-300 flex items-center gap-1.5 cursor-pointer"
+                class="px-3 py-1 rounded-full text-xs font-mono backdrop-blur-md border transition-all duration-300 flex items-center gap-1.5 cursor-pointer"
                 :class="lightOn ? 'bg-amber-400/15 border-amber-400/40 text-amber-200 hover:bg-amber-400/25' : 'bg-slate-800/60 border-slate-700 text-slate-400 hover:bg-slate-700/60'">
             <span class="w-2 h-2 rounded-full transition-colors duration-300"
-                  :class="lightOn ? 'bg-amber-400 shadow-[0_0_8px_#fbbf24]' : 'bg-slate-500'"></span>
+                  :class="lightOn ? 'bg-amber-400 shadow-[0_0_10px_#fbbf24]' : 'bg-slate-500'"></span>
             <span x-text="lightOn ? 'Light ON' : 'Light OFF'"></span>
         </button>
     </header>
 
-    <!-- MAIN SCENE: Auto-Adjustable & Non-Scrollable Centered View -->
-    <main class="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-1 sm:py-2 min-h-0">
-        
-        <!-- ======================================================== -->
-        <!-- LAMP & INTERACTIVE PULL-CORD ASSEMBLY                    -->
-        <!-- ======================================================== -->
-        <div class="relative w-full max-w-[420px] flex flex-col items-center mb-1 sm:mb-2 z-30 shrink-0">
-            
-            <!-- Wall Lamp Fixture (Trapezoidal Sconce matching reference) -->
-            <div class="relative z-20 flex flex-col items-center">
-                <!-- Mounting Bracket Plate -->
-                <div class="w-14 h-1.5 bg-slate-900 rounded-t-sm shadow-md border-t border-slate-700/60"></div>
-                
-                <!-- Main Trapezoid Metal Lamp Fixture -->
-                <div class="w-24 sm:w-28 h-10 sm:h-11 bg-gradient-to-b from-[#182a4d] via-[#0d1a33] to-[#081224] lamp-trapezoid shadow-2xl relative overflow-hidden flex flex-col justify-end border-t border-cyan-400/20">
-                    <!-- Subtle metallic top rim highlight -->
-                    <div class="absolute inset-x-2 top-0.5 h-[1px] bg-gradient-to-r from-transparent via-cyan-300/40 to-transparent"></div>
+    <!-- ======================================================== -->
+    <!-- MOVABLE 4K ARCHITECTURAL SCONCE + INTERACTIVE PULL SWITCH -->
+    <!-- Can be dragged anywhere on the screen                    -->
+    <!-- ======================================================== -->
+    <div id="movable-lamp-rig"
+         class="fixed top-0 left-0 z-40 pointer-events-none select-none will-change-transform"
+         :style="`transform: translate3d(${lampX}px, ${lampY}px, 0);`">
+        <div class="relative w-[240px] h-[220px]">
 
-                    <!-- Underside Glowing Glass Diffuser Bar -->
-                    <div class="w-full h-2.5 sm:h-3 transition-all duration-500 ease-out flex items-center justify-center"
-                         :class="lightOn ? 'bg-gradient-to-r from-amber-200 via-white to-amber-200 shadow-[0_0_30px_10px_rgba(255,235,160,0.95),0_0_60px_20px_rgba(245,158,11,0.7)]' : 'bg-[#0a1424] border-t border-slate-800 shadow-none'">
-                        <!-- Core light filament line when lit -->
-                        <div class="w-3/4 h-[1.5px] transition-opacity duration-300"
-                             :class="lightOn ? 'bg-white opacity-100' : 'opacity-0'"></div>
-                    </div>
-                </div>
-
-                <!-- Hotspot Bloom underneath the lamp -->
-                <div class="absolute -bottom-6 pointer-events-none transition-opacity duration-500 ease-out"
-                     :class="lightOn ? 'opacity-100 scale-100' : 'opacity-0 scale-90'">
-                    <div class="w-40 h-16 bg-radial from-amber-100/90 via-amber-300/40 to-transparent blur-md"></div>
-                </div>
+            <!-- Subtle Drag Anchor Pill on hover/move -->
+            <div @pointerdown="onLampPointerDown($event)"
+                 @dblclick="resetLampPosition()"
+                 :class="{ 'is-moving-lamp': isMovingLamp }"
+                 class="lamp-mover pointer-events-auto absolute left-[44px] top-0 w-[152px] h-[68px]"
+                 title="Drag light fixture anywhere on screen (Double-click to center)">
             </div>
 
-            <!-- INTERACTIVE PULL ROPE / CORD WITH NATURAL SPRING PHYSICS -->
-            <div class="absolute top-[38px] sm:top-[42px] left-[calc(50%+40px)] sm:left-[calc(50%+46px)] w-[140px] h-[190px] pointer-events-none z-40">
-                <svg id="rope-svg" 
-                     class="w-full h-full overflow-visible pointer-events-none" 
-                     viewBox="0 0 140 190">
-                    <defs>
-                        <!-- Brass bead / cord gradient -->
-                        <linearGradient id="brassGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-                            <stop offset="0%" stop-color="#fff0be" />
-                            <stop offset="35%" stop-color="#e5b449" />
-                            <stop offset="70%" stop-color="#ab771d" />
-                            <stop offset="100%" stop-color="#5a3d07" />
-                        </linearGradient>
+            <!-- Unified High-Precision 4K Vector SVG Architectural Sconce, Light Cone & Beaded Pull-Chain -->
+            <svg id="rope-svg"
+                 class="w-full h-full overflow-visible pointer-events-none"
+                 viewBox="0 0 240 220"
+                 shape-rendering="geometricPrecision">
+                <defs>
+                    <!-- Anodized Titanium Brushed Sconce Body -->
+                    <linearGradient id="sconceBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="#33486e" />
+                        <stop offset="35%" stop-color="#15233f" />
+                        <stop offset="78%" stop-color="#091326" />
+                        <stop offset="100%" stop-color="#1e3154" />
+                    </linearGradient>
 
-                        <!-- Pull Knob Radial Gradient -->
-                        <radialGradient id="knobGradient" cx="35%" cy="30%" r="70%">
-                            <stop offset="0%" stop-color="#ffffff" />
-                            <stop offset="25%" stop-color="#fde68a" />
-                            <stop offset="65%" stop-color="#d97706" />
-                            <stop offset="100%" stop-color="#78350f" />
-                        </radialGradient>
+                    <linearGradient id="sconceMountGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#0f172a" />
+                        <stop offset="50%" stop-color="#334155" />
+                        <stop offset="100%" stop-color="#0f172a" />
+                    </linearGradient>
 
-                        <!-- Glow filter for pull handle -->
-                        <filter id="knobGlow" x="-50%" y="-50%" width="200%" height="200%">
-                            <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#f59e0b" flood-opacity="0.6"/>
-                        </filter>
-                    </defs>
+                    <linearGradient id="sconceSpecularRim" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="rgba(148,163,184,0)" />
+                        <stop offset="30%" stop-color="rgba(186,230,253,0.45)" />
+                        <stop offset="70%" stop-color="rgba(186,230,253,0.45)" />
+                        <stop offset="100%" stop-color="rgba(148,163,184,0)" />
+                    </linearGradient>
 
-                    <!-- The Flexible Rope Path (dynamically updated by physics engine) -->
-                    <path id="rope-path" 
-                          d="M 20 0 Q 20 50 20 100" 
-                          stroke="url(#brassGradient)" 
-                          stroke-width="2.2" 
+                    <!-- Crystal Lens Warm Filament Glow -->
+                    <linearGradient id="diffuserOnGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#f59e0b" />
+                        <stop offset="22%" stop-color="#fef08a" />
+                        <stop offset="50%" stop-color="#ffffff" />
+                        <stop offset="78%" stop-color="#fef08a" />
+                        <stop offset="100%" stop-color="#f59e0b" />
+                    </linearGradient>
+
+                    <!-- Volumetric Light Cone Falloff -->
+                    <linearGradient id="coneRayGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#fef3c7" stop-opacity="0.58" />
+                        <stop offset="38%" stop-color="#fde68a" stop-opacity="0.18" />
+                        <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+                    </linearGradient>
+
+                    <!-- Solid 4K Brass Chain & Acorn Gradient -->
+                    <linearGradient id="brassGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="#fef9c3" />
+                        <stop offset="32%" stop-color="#facc15" />
+                        <stop offset="68%" stop-color="#b45309" />
+                        <stop offset="100%" stop-color="#451a03" />
+                    </linearGradient>
+
+                    <radialGradient id="knobGradient" cx="35%" cy="28%" r="72%">
+                        <stop offset="0%" stop-color="#ffffff" />
+                        <stop offset="22%" stop-color="#fef08a" />
+                        <stop offset="58%" stop-color="#d97706" />
+                        <stop offset="100%" stop-color="#78350f" />
+                    </radialGradient>
+
+                    <radialGradient id="beadSpec" cx="32%" cy="28%" r="70%">
+                        <stop offset="0%" stop-color="#ffffff" />
+                        <stop offset="35%" stop-color="#fde047" />
+                        <stop offset="100%" stop-color="#92400e" />
+                    </radialGradient>
+
+                    <filter id="lensHalo" x="-60%" y="-60%" width="220%" height="260%">
+                        <feGaussianBlur stdDeviation="8" result="blur"/>
+                        <feMerge>
+                            <feMergeNode in="blur"/>
+                            <feMergeNode in="SourceGraphic"/>
+                        </feMerge>
+                    </filter>
+
+                    <filter id="knobGlow" x="-60%" y="-60%" width="220%" height="220%">
+                        <feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#f59e0b" flood-opacity="0.55"/>
+                    </filter>
+                </defs>
+
+                <!-- Volumetric Downward Optical Cone -->
+                <polygon points="62,56 178,56 268,280 -28,280"
+                         fill="url(#coneRayGrad)"
+                         :style="'opacity: ' + (beamIntensity * 0.72).toFixed(3)" />
+
+                <!-- Precision Mounting Plate + Hex Rivets -->
+                <rect x="86" y="4" width="68" height="7" rx="3" fill="url(#sconceMountGrad)" stroke="#475569" stroke-width="0.6" />
+                <circle cx="95" cy="7.5" r="1.3" fill="#94a3b8" />
+                <circle cx="145" cy="7.5" r="1.3" fill="#94a3b8" />
+
+                <!-- Main Architectural Trapezoidal Shade Body -->
+                <path d="M 74 11 L 166 11 L 182 50 C 183 53 180 56 176 56 L 64 56 C 60 56 57 53 58 50 Z"
+                      fill="url(#sconceBodyGrad)"
+                      stroke="rgba(148,163,184,0.32)"
+                      stroke-width="0.9" />
+
+                <!-- Micro Top Chamfer Highlight -->
+                <line x1="76" y1="12.2" x2="164" y2="12.2" stroke="url(#sconceSpecularRim)" stroke-width="1.2" />
+                <!-- Grip Texture Dots Indicator (shows fixture is movable) -->
+                <circle cx="114" cy="31" r="1.1" fill="rgba(148,163,184,0.45)" />
+                <circle cx="120" cy="31" r="1.1" fill="rgba(148,163,184,0.45)" />
+                <circle cx="126" cy="31" r="1.1" fill="rgba(148,163,184,0.45)" />
+
+                <!-- Brass Switch Collar Under Right Edge of Sconce -->
+                <rect x="163" y="55" width="10" height="5" rx="1.5" fill="url(#brassGradient)" stroke="#451a03" stroke-width="0.5" />
+
+                <!-- Frosted Quartz Diffuser Lens -->
+                <rect x="64" y="49" width="112" height="7" rx="3"
+                      fill="#09111f" stroke="#1e293b" stroke-width="0.6" />
+                <rect x="65" y="49.5" width="110" height="6" rx="2.5"
+                      fill="url(#diffuserOnGrad)"
+                      filter="url(#lensHalo)"
+                      :style="'opacity: ' + beamIntensity.toFixed(3)" />
+
+                <!-- Pull Tension Arc Halo near Socket -->
+                <path id="rope-path"
+                      d="M 168 60 C 168 95, 168 125, 168 162"
+                      stroke="url(#brassGradient)"
+                      stroke-width="2.1"
+                      stroke-linecap="round"
+                      fill="none" />
+
+                <!-- Micro Metallic Chain Beads along Curve -->
+                <g id="rope-beads"></g>
+
+                <!-- 4K Weighted Knurled Brass Acorn Pendulum Handle -->
+                <g id="rope-handle-group"
+                   transform="translate(168, 162)"
+                   class="cord-grabber pointer-events-auto"
+                   @pointerdown="onCordPointerDown($event)">
+
+                    <!-- Wide Effortless Touch Target -->
+                    <circle cx="0" cy="12" r="26" fill="transparent" />
+
+                    <!-- Top Swivel Clevis Ring -->
+                    <circle cx="0" cy="0" r="3" fill="url(#beadSpec)" stroke="#78350f" stroke-width="0.5" />
+
+                    <!-- Knurled Brass Collar -->
+                    <rect x="-4.2" y="3" width="8.4" height="3.2" rx="1.2" fill="url(#brassGradient)" stroke="#78350f" stroke-width="0.5" />
+
+                    <!-- Precision Lathe-Turned Acorn Pendant -->
+                    <path d="M -5.8 6.5 L 5.8 6.5 C 6.6 14 5.2 21.5 0 25.5 C -5.2 21.5 -6.6 14 -5.8 6.5 Z"
+                          fill="url(#knobGradient)"
+                          stroke="#78350f"
+                          stroke-width="0.7"
+                          filter="url(#knobGlow)" />
+
+                    <!-- Crisp Studio Specular Strip -->
+                    <path d="M -2.2 8 L -1.2 8 C -1.5 14 -1 19.5 0.2 22.5"
+                          stroke="rgba(255,255,255,0.78)"
+                          stroke-width="1"
                           stroke-linecap="round"
                           fill="none" />
 
-                    <!-- The Pull Knob / Handle Group (Draggable & Clickable) -->
-                    <g id="rope-handle-group" 
-                       transform="translate(20, 100)" 
-                       class="cord-grabber pointer-events-auto"
-                       @pointerdown="onCordPointerDown($event)">
-                        
-                        <!-- Invisible larger touch target for effortless grabbing -->
-                        <circle cx="0" cy="10" r="24" fill="transparent" />
+                    <!-- Finial Bead -->
+                    <circle cx="0" cy="27" r="2.2" fill="url(#beadSpec)" stroke="#78350f" stroke-width="0.4" />
+                </g>
+            </svg>
 
-                        <!-- Top attachment bead ring -->
-                        <circle cx="0" cy="0" r="2.8" fill="url(#brassGradient)" stroke="#78350f" stroke-width="0.5" />
-                        
-                        <!-- Elegant Teardrop Brass Pull Weight -->
-                        <path d="M -3 3 L 3 3 L 5.5 15 C 5.5 19 3 22 0 22 C -3 22 -5.5 19 -5.5 15 Z" 
-                              fill="url(#knobGradient)" 
-                              stroke="#78350f" 
-                              stroke-width="0.8" 
-                              filter="url(#knobGlow)" />
-                        
-                        <!-- Bottom small metallic ring bead -->
-                        <circle cx="0" cy="23" r="2.2" fill="url(#brassGradient)" />
-
-                        <!-- Specular highlight on pull handle -->
-                        <path d="M -1.2 5 L 1.2 5 L 1.8 14 C 1.8 16 0.5 18 0 18" 
-                              stroke="rgba(255,255,255,0.7)" 
-                              stroke-width="0.8" 
-                              stroke-linecap="round" 
-                              fill="none" />
-                    </g>
-                </svg>
-
-                <!-- Floating Pull Hint Tooltip (disappears once pulled) -->
-                <div x-show="showHint" 
-                     x-transition.opacity.duration.400ms
-                     class="absolute left-[34px] top-[90px] bg-slate-900/90 border border-amber-400/40 text-amber-200 text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap shadow-xl pointer-events-none cord-hint-anim flex items-center gap-1 backdrop-blur-md">
-                    <span>💡 Pull to toggle</span>
-                </div>
+            <!-- Interactive Onboarding Tooltip -->
+            <div x-show="showHint"
+                 x-transition.opacity.duration.350ms
+                 class="absolute left-[184px] top-[146px] bg-slate-900/90 border border-amber-400/40 text-amber-200 text-[10px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap shadow-xl pointer-events-none cord-hint-anim flex items-center gap-1 backdrop-blur-md">
+                <span>Pull cord &bull; Drag fixture</span>
             </div>
         </div>
+    </div>
+
+    <!-- MAIN SCENE: Auto-Adjustable & Non-Scrollable Centered View -->
+    <main class="relative z-10 flex-1 flex flex-col items-center justify-center px-4 pt-12 pb-2 min-h-0">
 
         <!-- ======================================================== -->
         <!-- FLOATING GLASSMORPHISM LOGIN CARD                        -->
@@ -355,65 +441,139 @@
         &copy; {{ date('Y') }} Kaafi Hospitals. Protected Healthcare System. Authorized Personnel Only.
     </footer>
 
-    <!-- ======================================================== -->
-    <!-- INTERACTIVE PULL-ROPE NATURAL DAMPED SPRING PHYSICS ENGINE -->
-    <!-- ======================================================== -->
+    <!-- ================================================================== -->
+    <!-- 4K MOVABLE LAMP + DT-NORMALIZED SPRING CORD PHYSICS ENGINE         -->
+    <!-- ================================================================== -->
     <script>
         function lampScene() {
             return {
                 lightOn: true,
+                beamIntensity: 1,
                 showHint: true,
 
-                // Rope anchor and coordinates relative to rope SVG (viewBox 0 0 140 190)
-                anchorX: 20,
-                anchorY: 0,
-                restX: 20,
-                restY: 100,
-                
-                // Current handle position
-                hx: 20,
-                hy: 100,
-                
-                // Physics velocities
+                // Movable viewport coordinates for the whole lamp + switch assembly
+                lampX: 0,
+                lampY: 28,
+                lampMoved: false,
+                isMovingLamp: false,
+                lampDragOffsetX: 0,
+                lampDragOffsetY: 0,
+
+                // Rope anchor and rest coordinates inside viewBox (0 0 240 220)
+                anchorX: 168,
+                anchorY: 60,
+                restX: 168,
+                restY: 162,
+
+                // Current handle position & velocities
+                hx: 168,
+                hy: 162,
                 vx: 0,
                 vy: 0,
-                
+
                 // Interaction tracking
                 isDragging: false,
                 dragStartTime: 0,
                 svgRect: null,
+                lastTick: 0,
 
                 initScene() {
-                    // Start physics animation loop
+                    this.resetLampPosition(false);
                     this.hx = this.restX;
                     this.hy = this.restY;
+                    this.beamIntensity = this.lightOn ? 1 : 0;
+                    this.lastTick = performance.now();
                     this.updateRopeGraphics();
-                    requestAnimationFrame(() => this.physicsLoop());
 
-                    // Global pointer events for smooth dragging outside element bounds
-                    window.addEventListener('pointermove', (e) => this.onCordPointerMove(e));
-                    window.addEventListener('pointerup', (e) => this.onCordPointerUp(e));
-                    window.addEventListener('pointercancel', (e) => this.onCordPointerUp(e));
+                    requestAnimationFrame((t) => this.physicsLoop(t));
+
+                    window.addEventListener('pointermove', (e) => {
+                        this.onLampPointerMove(e);
+                        this.onCordPointerMove(e);
+                    });
+                    window.addEventListener('pointerup', (e) => {
+                        this.onLampPointerUp(e);
+                        this.onCordPointerUp(e);
+                    });
+                    window.addEventListener('pointercancel', (e) => {
+                        this.onLampPointerUp(e);
+                        this.onCordPointerUp(e);
+                    });
+                    window.addEventListener('resize', () => {
+                        if (!this.lampMoved) {
+                            this.resetLampPosition(false);
+                        } else {
+                            this.clampLampToViewport();
+                        }
+                    });
                 },
 
-                // Damped Harmonic Oscillator loop (Runs at 60/120 FPS smoothly)
-                physicsLoop() {
+                resetLampPosition(markReset = true) {
+                    const vw = window.innerWidth || 1280;
+                    const vh = window.innerHeight || 800;
+                    this.lampX = Math.max(8, Math.round((vw - 240) / 2));
+                    this.lampY = Math.max(12, Math.min(48, Math.round(vh * 0.045)));
+                    if (markReset) {
+                        this.lampMoved = false;
+                    }
+                },
+
+                clampLampToViewport() {
+                    const vw = window.innerWidth || 1280;
+                    const vh = window.innerHeight || 800;
+                    this.lampX = Math.max(-40, Math.min(vw - 200, this.lampX));
+                    this.lampY = Math.max(4, Math.min(vh - 140, this.lampY));
+                },
+
+                // Dragging the whole lamp fixture anywhere on screen
+                onLampPointerDown(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.isMovingLamp = true;
+                    this.showHint = false;
+                    this.lampDragOffsetX = e.clientX - this.lampX;
+                    this.lampDragOffsetY = e.clientY - this.lampY;
+                },
+
+                onLampPointerMove(e) {
+                    if (!this.isMovingLamp) return;
+                    const prevX = this.lampX;
+                    this.lampX = e.clientX - this.lampDragOffsetX;
+                    this.lampY = e.clientY - this.lampDragOffsetY;
+                    this.clampLampToViewport();
+                    this.lampMoved = true;
+                    // Subtle inertia impulse on hanging brass chain when sliding fixture
+                    this.vx += (prevX - this.lampX) * 0.35;
+                },
+
+                onLampPointerUp() {
+                    this.isMovingLamp = false;
+                },
+
+                // Frame-rate independent damped harmonic spring physics + smooth optical lerp
+                physicsLoop(now) {
+                    const dt = Math.min(0.032, Math.max(0.004, (now - this.lastTick) / 1000));
+                    this.lastTick = now;
+
+                    // Smooth beam intensity (reacts live as you pull + glides smoothly after toggle)
+                    const pullRatio = this.isDragging ? Math.max(0, Math.min(1, (this.hy - this.restY) / 48)) : 0;
+                    const targetBeam = this.lightOn ? 1 : (this.isDragging ? pullRatio * 0.35 : 0);
+                    this.beamIntensity += (targetBeam - this.beamIntensity) * Math.min(1, dt * 14);
+
                     if (!this.isDragging) {
-                        const k = 0.09;
-                        const damping = 0.86;
+                        const stiffness = 175;
+                        const damping = 9.5;
+                        const ax = (this.restX - this.hx) * stiffness - this.vx * damping;
+                        const ay = (this.restY - this.hy) * stiffness - this.vy * damping;
 
-                        const ax = (this.restX - this.hx) * k;
-                        const ay = (this.restY - this.hy) * k;
+                        this.vx += ax * dt;
+                        this.vy += ay * dt;
 
-                        this.vx = (this.vx + ax) * damping;
-                        this.vy = (this.vy + ay) * damping;
+                        this.hx += this.vx * dt * 60 / 60;
+                        this.hy += this.vy * dt * 60 / 60;
 
-                        this.hx += this.vx;
-                        this.hy += this.vy;
-
-                        // Clamp tiny oscillations to rest
-                        if (Math.abs(this.hx - this.restX) < 0.02 && Math.abs(this.hy - this.restY) < 0.02 &&
-                            Math.abs(this.vx) < 0.02 && Math.abs(this.vy) < 0.02) {
+                        if (Math.abs(this.hx - this.restX) < 0.05 && Math.abs(this.hy - this.restY) < 0.05 &&
+                            Math.abs(this.vx) < 0.25 && Math.abs(this.vy) < 0.25) {
                             this.hx = this.restX;
                             this.hy = this.restY;
                             this.vx = 0;
@@ -422,34 +582,53 @@
                     }
 
                     this.updateRopeGraphics();
-                    requestAnimationFrame(() => this.physicsLoop());
+                    requestAnimationFrame((t) => this.physicsLoop(t));
                 },
 
-                // Update the SVG rope curve and handle position
                 updateRopeGraphics() {
                     const path = document.getElementById('rope-path');
                     const handle = document.getElementById('rope-handle-group');
+                    const beadsEl = document.getElementById('rope-beads');
                     if (!path || !handle) return;
 
                     const dx = this.hx - this.anchorX;
                     const dy = this.hy - this.anchorY;
 
-                    // Mid control points for organic rope curvature
-                    const cp1x = this.anchorX + dx * 0.25;
-                    const cp1y = this.anchorY + dy * 0.45;
-                    const cp2x = this.hx - dx * 0.20;
-                    const cp2y = this.hy - dy * 0.20;
+                    const cp1x = this.anchorX + dx * 0.22;
+                    const cp1y = this.anchorY + dy * 0.42;
+                    const cp2x = this.hx - dx * 0.18;
+                    const cp2y = this.hy - dy * 0.22;
 
-                    // Draw smooth cubic Bézier curve
                     path.setAttribute('d', `M ${this.anchorX} ${this.anchorY} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${this.hx} ${this.hy}`);
-                    
-                    // Position the brass pull weight
-                    handle.setAttribute('transform', `translate(${this.hx}, ${this.hy})`);
+
+                    // Natural pendulum tilt angle proportional to horizontal offset/swing
+                    const tiltDeg = Math.max(-24, Math.min(24, -dx * 0.38));
+                    handle.setAttribute('transform', `translate(${this.hx}, ${this.hy}) rotate(${tiltDeg.toFixed(2)})`);
+
+                    // Distribute 4K micro-beads evenly along the cubic spline
+                    if (beadsEl) {
+                        const beadCount = 13;
+                        let html = '';
+                        for (let i = 1; i < beadCount; i++) {
+                            const t = i / beadCount;
+                            const u = 1 - t;
+                            const bx = (u * u * u * this.anchorX)
+                                + (3 * u * u * t * cp1x)
+                                + (3 * u * t * t * cp2x)
+                                + (t * t * t * this.hx);
+                            const by = (u * u * u * this.anchorY)
+                                + (3 * u * u * t * cp1y)
+                                + (3 * u * t * t * cp2y)
+                                + (t * t * t * this.hy);
+                            html += `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="2.1" fill="url(#beadSpec)" stroke="#78350f" stroke-width="0.35" />`;
+                        }
+                        beadsEl.innerHTML = html;
+                    }
                 },
 
-                // Pointer Down: Grab rope
                 onCordPointerDown(e) {
                     e.preventDefault();
+                    e.stopPropagation();
                     this.isDragging = true;
                     this.dragStartTime = Date.now();
                     this.showHint = false;
@@ -465,35 +644,31 @@
                     }
                 },
 
-                // Pointer Move: Drag rope with natural flex
                 onCordPointerMove(e) {
                     if (!this.isDragging || !this.svgRect) return;
 
-                    const scaleX = 140 / this.svgRect.width;
-                    const scaleY = 190 / this.svgRect.height;
+                    const scaleX = 240 / this.svgRect.width;
+                    const scaleY = 220 / this.svgRect.height;
 
                     const mouseSvgX = (e.clientX - this.svgRect.left) * scaleX;
                     const mouseSvgY = (e.clientY - this.svgRect.top) * scaleY;
 
-                    // Clamped physics bounds
-                    this.hx = Math.max(-10, Math.min(60, mouseSvgX));
-                    
-                    const rawY = mouseSvgY;
-                    if (rawY < this.restY - 15) {
-                        this.hy = this.restY - 15;
-                    } else if (rawY > this.restY) {
-                        const stretch = rawY - this.restY;
-                        this.hy = this.restY + stretch * 0.85;
+                    this.hx = Math.max(96, Math.min(235, mouseSvgX));
+
+                    if (mouseSvgY < this.restY - 22) {
+                        this.hy = this.restY - 22;
+                    } else if (mouseSvgY > this.restY) {
+                        const stretch = mouseSvgY - this.restY;
+                        this.hy = this.restY + Math.min(72, stretch * 0.85);
                     } else {
-                        this.hy = rawY;
+                        this.hy = mouseSvgY;
                     }
 
                     this.vx = 0;
                     this.vy = 0;
                 },
 
-                // Pointer Up: Release cord, trigger switch and spring rebound
-                onCordPointerUp(e) {
+                onCordPointerUp() {
                     if (!this.isDragging) return;
                     this.isDragging = false;
 
@@ -505,24 +680,21 @@
                     const pullDistance = this.hy - this.restY;
                     const duration = Date.now() - this.dragStartTime;
 
-                    // If pulled down past 20px OR quickly clicked:
-                    if (pullDistance > 20 || duration < 250) {
+                    if (pullDistance > 16 || duration < 240) {
                         this.toggleLight();
-                        this.vy = -Math.max(14, pullDistance * 0.7);
+                        this.vy = -Math.max(420, pullDistance * 16);
                     } else {
-                        this.vy = -pullDistance * 0.5;
+                        this.vy = -pullDistance * 10;
                     }
                 },
 
-                // Programmatic impulse (for button or quick click)
                 triggerPull() {
                     this.showHint = false;
-                    this.hy = this.restY + 40;
-                    this.vy = -18;
+                    this.hy = this.restY + 34;
+                    this.vy = -480;
                     this.toggleLight();
                 },
 
-                // Toggle light state with audio click feedback
                 toggleLight() {
                     this.lightOn = !this.lightOn;
                     this.playSwitchSound(this.lightOn);

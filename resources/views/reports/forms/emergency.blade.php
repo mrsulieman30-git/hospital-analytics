@@ -350,7 +350,7 @@ function emergencyReportForm() {
 }
 </script>
 
-<div x-data="emergencyReportForm()" @input.debounce.1000ms="performAutosave()" @change.debounce.1000ms="performAutosave()" class="max-w-7xl mx-auto space-y-6">
+<div x-data="emergencyReportForm()" @input.debounce.1000ms="performAutosave()" @change.debounce.1000ms="performAutosave()" class="max-w-7xl w-full min-w-0 overflow-x-clip mx-auto space-y-6">
     @include('reports.forms.partials.autosave-sync')
     @include('reports.forms.partials.history-freeze-and-audit', [
         'departmentSlug' => 'emergency',

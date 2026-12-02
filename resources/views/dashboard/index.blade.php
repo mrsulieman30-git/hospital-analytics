@@ -212,7 +212,7 @@
     @endif
 
     <!-- 3. Scoped Headline Operational KPI Cards (4 Cards Tailored to Department) -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="dashboard-kpi-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" @click="window.dispatchEvent(new CustomEvent('dashboard-card-expand', { detail: { target: $event.target, container: $el } }))">
 
         @if($userDepartmentSlug === 'pharmacy')
             <!-- Pharmacy Card 1: Served Rx & Fill Rate -->
@@ -1237,7 +1237,7 @@
     @endif
 
     <!-- 2. High-Signal Executive KPI Strip (6 Scannable Summary Tiles) -->
-    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+    <div class="dashboard-kpi-grid grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3" @click="window.dispatchEvent(new CustomEvent('dashboard-card-expand', { detail: { target: $event.target, container: $el } }))">
         <!-- 1. Service Footfall -->
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs flex flex-col justify-between">
             <div class="flex items-center justify-between gap-2">
@@ -3041,5 +3041,101 @@ document.addEventListener('DOMContentLoaded', () => {
     window.labStockMarketChartComponent = window.labDiagnosticTimelineComponent;
 });
 </script>
+
+<!-- Fast Water-Blurred Card Expansion Modal (No Page Reload) -->
+<div x-data="{
+        expandedOpen: false,
+        cardTitle: '',
+        cardValue: '',
+        cardBadge: '',
+        cardLines: [],
+        init() {
+            window.addEventListener('dashboard-card-expand', (ev) => {
+                const rawTarget = ev.detail?.target;
+                const container = ev.detail?.container;
+                if (!rawTarget || !container) return;
+                if (rawTarget.closest('a, button, input, select')) return;
+
+                const card = rawTarget.closest('.dashboard-kpi-grid > div, .water-card');
+                if (!card || !container.contains(card)) return;
+
+                const titleEl = card.querySelector('span.uppercase, h3, h4');
+                const valEl = card.querySelector('.text-2xl, .text-3xl, .text-lg');
+                const badgeEl = card.querySelector('.rounded-full, .hc-badge');
+
+                this.cardTitle = titleEl ? titleEl.innerText.trim() : 'KPI Details';
+                this.cardValue = valEl ? valEl.innerText.trim() : '';
+                this.cardBadge = (badgeEl && !badgeEl.contains(titleEl)) ? badgeEl.innerText.trim() : '';
+
+                const seen = new Set([this.cardTitle, this.cardValue, this.cardBadge].filter(Boolean));
+                const extracted = [];
+                card.querySelectorAll('div, p, span, strong, td').forEach((el) => {
+                    if (el.children.length > 1) return;
+                    const txt = (el.innerText || '').trim().replace(/\s+/g, ' ');
+                    if (txt && txt.length > 1 && !seen.has(txt)) {
+                        seen.add(txt);
+                        extracted.push(txt);
+                    }
+                });
+                this.cardLines = extracted;
+                this.expandedOpen = true;
+                this.$nextTick(() => window.lucide?.createIcons());
+            });
+        }
+     }"
+     @keydown.escape.window="expandedOpen = false"
+     x-show="expandedOpen"
+     x-cloak
+     x-transition:enter="transition ease-out duration-150"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-100"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @click.self="expandedOpen = false"
+     class="fixed inset-0 z-50 flex items-center justify-center p-4 water-modal-backdrop">
+
+    <div x-show="expandedOpen"
+         x-transition:enter="transition ease-out duration-150"
+         x-transition:enter-start="opacity-0 scale-95 translate-y-2"
+         x-transition:enter-end="opacity-100 scale-100 translate-y-0"
+         x-transition:leave="transition ease-in duration-100"
+         x-transition:leave-start="opacity-100 scale-100"
+         x-transition:leave-end="opacity-0 scale-95"
+         class="relative w-full max-w-lg rounded-3xl border border-sky-300/40 dark:border-sky-500/30 bg-white/95 dark:bg-slate-900/95 shadow-2xl p-6 space-y-4 overflow-hidden">
+
+        <div class="flex items-start justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800 pb-3">
+            <div class="space-y-1">
+                <span class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                    <i data-lucide="waves" class="w-3 h-3"></i>
+                    <span>Expanded Metric Card</span>
+                </span>
+                <h3 class="text-base font-black text-slate-900 dark:text-white leading-snug" x-text="cardTitle"></h3>
+            </div>
+            <button type="button" @click="expandedOpen = false"
+                    class="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <div class="flex flex-wrap items-baseline justify-between gap-3 py-1">
+            <div class="text-4xl font-black font-mono text-slate-900 dark:text-white tracking-tight" x-text="cardValue"></div>
+            <span x-show="cardBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300 font-mono" x-text="cardBadge"></span>
+        </div>
+
+        <div class="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 max-h-64 overflow-y-auto">
+            <template x-for="(line, idx) in cardLines" :key="'cl-'+idx">
+                <div class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60 text-xs text-slate-700 dark:text-slate-200 leading-relaxed" x-text="line"></div>
+            </template>
+        </div>
+
+        <div class="flex justify-end pt-1">
+            <button type="button" @click="expandedOpen = false"
+                    class="px-4 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white dark:bg-white dark:text-slate-900 cursor-pointer">
+                Close
+            </button>
+        </div>
+    </div>
+</div>
 @endpush
 @endsection
