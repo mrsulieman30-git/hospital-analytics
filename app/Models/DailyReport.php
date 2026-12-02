@@ -112,15 +112,27 @@ class DailyReport extends Model
     }
 
     /**
-     * Automatically determine the operational shift based on the hospital schedule:
-     * - Morning shift: 08:00 to 14:00 (8 AM to 2 PM)
-     * - Noon / Afternoon shift: 14:00 to 21:00 (2 PM to 9 PM)
-     * - Night shift: 21:00 to 08:00 (9 PM to 8 AM)
+     * Automatically determine the operational shift based on the department and hospital schedule:
+     * - Emergency: Shift A (08:00 - 22:00), Shift B (22:00 - 08:00)
+     * - Inpatient (IPD): Shift A (07:30 - 19:30), Shift B (19:30 - 07:30)
+     * - Pharmacy / Reception / Default: Morning (08:00 - 14:00), Afternoon (14:00 - 21:00), Night (21:00 - 08:00)
      */
-    public static function determineCurrentShift(?CarbonInterface $time = null): string
+    public static function determineCurrentShift(?CarbonInterface $time = null, ?string $department = null): string
     {
         $time = $time ?? now();
         $hour = (int) $time->format('G');
+        $minute = (int) $time->format('i');
+        $minutesOfDay = ($hour * 60) + $minute;
+
+        if ($department === 'emergency') {
+            return ($hour >= 8 && $hour < 22) ? 'Shift A' : 'Shift B';
+        }
+
+        if ($department === 'inpatient') {
+            return ($minutesOfDay >= (7 * 60 + 30) && $minutesOfDay < (19 * 60 + 30))
+                ? 'Shift A'
+                : 'Shift B';
+        }
 
         if ($hour >= 8 && $hour < 14) {
             return 'Morning';
@@ -136,8 +148,25 @@ class DailyReport extends Model
     /**
      * Get shift display label with operational hours.
      */
-    public static function getShiftLabel(string $shift): string
+    public static function getShiftLabel(string $shift, ?string $department = null): string
     {
+        if ($department === 'emergency') {
+            return match ($shift) {
+                'Shift A' => 'Shift A (8:00 AM - 10:00 PM)',
+                'Shift B' => 'Shift B (10:00 PM - 8:00 AM)',
+                default => $shift,
+            };
+        }
+
+        if ($department === 'inpatient') {
+            return match ($shift) {
+                'Shift A' => 'Shift A (7:30 AM - 7:30 PM)',
+                'Shift B' => 'Shift B (7:30 PM - 7:30 AM)',
+                '24-Hour Daily Summary' => '24-Hour Daily Summary (7:30 AM - 7:30 AM)',
+                default => $shift,
+            };
+        }
+
         return match ($shift) {
             'Morning' => 'Morning Shift (08:00 - 14:00)',
             'Afternoon', 'Noon' => 'Noon Shift (14:00 - 21:00)',

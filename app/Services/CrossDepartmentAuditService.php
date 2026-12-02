@@ -243,7 +243,7 @@ class CrossDepartmentAuditService
                 'severity' => 'warning',
                 'title' => 'IPD Opening [A] vs Yesterday Closing [=F] Conflict',
                 'message' => "Yesterday ({$prevDate}) closed IPD census [=F] at {$yesterdayIpdClosingF}, while today's opening Previous Admissions [A] is {$ipdPrevA} (variance: {$variance}).",
-                'action' => 'Reconcile the 6:00 AM shift handover ledger between yesterday closing census [=F] and today opening census [A].',
+                'action' => 'Reconcile the 7:30 AM shift handover ledger between yesterday closing census [=F] and today opening census [A].',
                 'affected_departments' => ['inpatient'],
                 'expected' => $yesterdayIpdClosingF,
                 'actual' => $ipdPrevA,
@@ -329,10 +329,10 @@ class CrossDepartmentAuditService
         $isBalanced = ($expectedF === $f);
 
         return [
-            'title' => 'Audit Check 1: Inpatient Bed Census Balance (6:00 AM)',
+            'title' => 'Audit Check 1: Inpatient Bed Census Balance (7:30 AM)',
             'status' => $isBalanced ? 'passed' : 'failed',
             'badge' => $isBalanced ? 'Balanced' : 'Census Mismatch',
-            'clinical_objective' => 'Enforce mathematical bed integrity at 6:00 AM shift handover and prevent phantom bed occupancy or unrecorded discharges/deaths.',
+            'clinical_objective' => 'Enforce mathematical bed integrity at 7:30 AM shift handover and prevent phantom bed occupancy or unrecorded discharges/deaths.',
             'formula' => $d > 0
                 ? "[A: {$a}] + [B: {$b}] - [C: {$c}] - [D: {$d}] - [E: {$e}] = Expected {$expectedF} vs Recorded {$f}"
                 : "[A: {$a}] + [B: {$b}] - [C: {$c}] - [E: {$e}] = Expected {$expectedF} vs Recorded {$f}",

@@ -308,7 +308,7 @@
         <!-- Metadata -->
         <div class="meta-grid">
             <div><strong>Report Date:</strong> {{ $report->report_date->toDateString() }}</div>
-            <div><strong>Shift / Cadence:</strong> {{ $report->shift }}</div>
+            <div><strong>Shift / Cadence:</strong> {{ \App\Models\DailyReport::getShiftLabel($report->shift, $report->department) }}</div>
             <div><strong>Duty Staff Lead:</strong> {{ $report->lead_staff_name }}</div>
             <div><strong>Submission Time:</strong> {{ $report->submitted_at ? $report->submitted_at->format('Y-m-d H:i') : 'Draft' }}</div>
             <div><strong>Audited By:</strong> {{ $report->auditor_name }}</div>
@@ -975,7 +975,7 @@
             @endphp
             <div class="section-banner">
                 <span>Section A — Self-Balancing Daily Bed Census Reconciliation</span>
-                <span>6:00 AM Shift Handover &bull; [A] + [B] - [C] - [E] = [F] (BOR: {{ $bor }}%)</span>
+                <span>7:30 AM Shift Handover &bull; [A] + [B] - [C] - [E] = [F] (BOR: {{ $bor }}%)</span>
             </div>
             <table class="booktabs-table">
                 <thead>
@@ -989,11 +989,11 @@
                 <tbody>
                     <tr>
                         <td style="font-weight: bold; font-family: monospace;">[A]</td>
-                        <td>Previous Admissions (6:00 AM Handover Starting Census)</td>
+                        <td>Previous Admissions (7:30 AM Handover Starting Census)</td>
                         <td style="text-align: center; font-weight: bold;">{{ $prevA }}</td>
                         <td>
                             @if($chkPrevHandover)
-                                <strong style="color: #047857;">&check; Confirmed:</strong> Verified from yesterday's 6:00 AM handover register
+                                <strong style="color: #047857;">&check; Confirmed:</strong> Verified from yesterday's 7:30 AM handover register
                             @else
                                 <span style="color: #C81D25; font-weight: bold;">&cross; Not Confirmed by Staff</span>
                             @endif
@@ -1045,7 +1045,7 @@
                     </tr>
                     <tr class="total-row">
                         <td style="font-weight: bold; font-family: monospace; font-size: 9pt;">[=F]</td>
-                        <td>CURRENT ADMISSIONS (6:00 AM SHIFT HANDOVER CENSUS)</td>
+                        <td>CURRENT ADMISSIONS (7:30 AM SHIFT HANDOVER CENSUS)</td>
                         <td style="text-align: center; font-size: 9.5pt; color: #124E78;">{{ $currF }}</td>
                         <td>
                             @if($formulaPass)
@@ -1131,6 +1131,46 @@
                         <td style="text-align: center; color: #124E78;">{{ $totMatAndOt }}</td>
                         <td>Always reported (0 when no procedures occurred) &bull; E.R Transfers: {{ $newFromEr }} &bull; OPD Admissions: {{ $newFromOpd }}</td>
                     </tr>
+                </tbody>
+            </table>
+
+            <!-- Inpatient Section D: IPD NIL / Out-of-Stock Items -->
+            @php
+                $ipdNilItems = array_values(array_filter(
+                    is_array($report->form_data['section_d_nil_items']['items'] ?? null) ? $report->form_data['section_d_nil_items']['items'] : [],
+                    fn ($row): bool => is_array($row) && trim((string) ($row['item'] ?? ($row['item_name'] ?? ''))) !== ''
+                ));
+            @endphp
+            <div class="section-banner">
+                <span>Section D — IPD NIL / Out-of-Stock Items Register</span>
+                <span>{{ count($ipdNilItems) }} Item(s) Reported</span>
+            </div>
+            <table class="booktabs-table">
+                <thead>
+                    <tr>
+                        <th style="width: 35px;">#</th>
+                        <th>Item Description</th>
+                        <th style="width: 90px;">Unit</th>
+                        <th style="text-align: center; width: 85px;">Qty Needed</th>
+                        <th>Operational Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($ipdNilItems as $nIdx => $nilRow)
+                        <tr>
+                            <td style="font-family: monospace; font-weight: bold;">{{ $nIdx + 1 }}</td>
+                            <td style="font-weight: bold; color: #0F172A;">{{ $nilRow['item'] ?? ($nilRow['item_name'] ?? '') }}</td>
+                            <td style="font-family: monospace;">{{ $nilRow['unit'] ?? 'Pcs' }}</td>
+                            <td style="text-align: center; font-family: monospace; font-weight: bold; color: #C81D25;">{{ (int) ($nilRow['qty'] ?? ($nilRow['quantity'] ?? 0)) }}</td>
+                            <td>Pending store / procurement replenishment</td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="5" style="text-align: center; color: #047857; font-weight: bold;">
+                                &check; Zero NIL / Stock-Out Items Reported for IPD
+                            </td>
+                        </tr>
+                    @endforelse
                 </tbody>
             </table>
 

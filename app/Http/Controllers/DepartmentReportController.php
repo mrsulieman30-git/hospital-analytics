@@ -126,9 +126,11 @@ class DepartmentReportController extends Controller
 
         $date = $request->query('date', Carbon::today()->toDateString());
 
-        // Automatically determine shift based on hospital schedule:
-        // Morning: 08:00 - 14:00 | Noon: 14:00 - 21:00 | Night: 21:00 - 08:00
-        $autoShift = DailyReport::determineCurrentShift();
+        // Automatically determine shift based on department schedule:
+        // Emergency: Shift A (08:00-22:00) / Shift B (22:00-08:00)
+        // IPD: Shift A (07:30-19:30) / Shift B (19:30-07:30)
+        // Pharmacy & Reception: Morning (08:00-14:00) | Noon (14:00-21:00) | Night (21:00-08:00)
+        $autoShift = DailyReport::determineCurrentShift(null, $slug);
         $defaultShift = $departmentForm->cadence === '24_hour_daily'
             ? ($departmentForm->allowed_shifts[0] ?? '24-Hour Daily Summary')
             : $autoShift;
@@ -433,6 +435,8 @@ class DepartmentReportController extends Controller
             $this->syncLabInventoryOptions($formData);
         } elseif ($department === 'reception') {
             $this->syncReceptionOptions($formData);
+        } elseif ($department === 'inpatient') {
+            $this->syncInpatientNilOptions($formData);
         }
     }
 
@@ -475,7 +479,7 @@ class DepartmentReportController extends Controller
             'departmentStaff' => $departmentStaff,
             'date' => $dateStr,
             'shift' => $report->shift,
-            'autoShift' => DailyReport::determineCurrentShift(),
+            'autoShift' => DailyReport::determineCurrentShift(null, $report->department),
             'hospital' => $hospital,
             'labInventoryContext' => $report->department === 'laboratory' ? $this->buildLabInventoryContext($departmentForm) : [],
             'receptionContext' => $report->department === 'reception' ? $this->buildReceptionContext($departmentForm) : [],
@@ -996,6 +1000,42 @@ class DepartmentReportController extends Controller
     }
 
     /**
+     * Persist an Inpatient (IPD) NIL item and its default unit so future reports can select it directly.
+     */
+    public function addInpatientDropdownOption(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        if (! $user->canAccessDepartment('inpatient')) {
+            abort(403, 'Unauthorized department access.');
+        }
+
+        $validated = $request->validate([
+            'item' => ['required', 'string', 'max:255'],
+            'unit' => ['required', 'string', 'max:100'],
+        ]);
+
+        $cleanItem = Str::ucfirst(trim(preg_replace('/\s+/', ' ', $validated['item']) ?? ''));
+        $cleanUnit = trim(preg_replace('/\s+/', ' ', $validated['unit']) ?? '');
+        if ($cleanItem === '' || $cleanUnit === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Item name and unit are required.',
+            ], 422);
+        }
+
+        $catalog = $this->upsertInpatientNilCatalogEntries([
+            ['item' => $cleanItem, 'unit' => $cleanUnit],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'item' => $cleanItem,
+            'unit' => $cleanUnit,
+            'catalog' => $catalog,
+        ]);
+    }
+
+    /**
      * Automatically persist newly entered reception categories, cancellation reasons, bottlenecks, and refund reasons.
      *
      * @param  array<string, mixed>  $formData
@@ -1142,6 +1182,92 @@ class DepartmentReportController extends Controller
         $context['bottleneckTrends'] = $trends;
 
         return $context;
+    }
+
+    /**
+     * Automatically persist newly added Inpatient (IPD) NIL items and their units for quick reuse.
+     *
+     * @param  array<string, mixed>  $formData
+     */
+    private function syncInpatientNilOptions(array $formData): void
+    {
+        $items = $formData['section_d_nil_items']['items'] ?? [];
+        if (! is_array($items) || empty($items)) {
+            return;
+        }
+
+        $entries = [];
+        foreach ($items as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $name = trim((string) ($row['item'] ?? ($row['item_name'] ?? '')));
+            $unit = trim((string) ($row['unit'] ?? ''));
+            if ($name !== '' && $unit !== '') {
+                $entries[] = ['item' => $name, 'unit' => $unit];
+            }
+        }
+
+        if (! empty($entries)) {
+            $this->upsertInpatientNilCatalogEntries($entries);
+        }
+    }
+
+    /**
+     * Upsert {item, unit} pairs into IPD dropdown_options['nil_items_catalog'] preserving order and updating unit.
+     *
+     * @param  array<int, array{item: string, unit: string}>  $entries
+     * @return array<int, array{item: string, unit: string}>
+     */
+    private function upsertInpatientNilCatalogEntries(array $entries): array
+    {
+        $departmentForm = DepartmentForm::forSlug('inpatient');
+        if (! $departmentForm) {
+            return [];
+        }
+
+        $options = $departmentForm->dropdown_options ?? [];
+        $catalog = is_array($options['nil_items_catalog'] ?? null)
+            ? array_values(array_filter($options['nil_items_catalog'], fn ($e): bool => is_array($e) && ! empty($e['item'])))
+            : [];
+
+        $changed = false;
+        foreach ($entries as $entry) {
+            $cleanItem = Str::ucfirst(trim(preg_replace('/\s+/', ' ', (string) ($entry['item'] ?? '')) ?? ''));
+            $cleanUnit = trim(preg_replace('/\s+/', ' ', (string) ($entry['unit'] ?? '')) ?? '');
+            if ($cleanItem === '' || $cleanUnit === '') {
+                continue;
+            }
+
+            $lower = mb_strtolower($cleanItem);
+            $foundIdx = null;
+            foreach ($catalog as $idx => $existingRow) {
+                if (mb_strtolower(trim((string) ($existingRow['item'] ?? ''))) === $lower) {
+                    $foundIdx = $idx;
+                    break;
+                }
+            }
+
+            if ($foundIdx !== null) {
+                if (($catalog[$foundIdx]['unit'] ?? '') !== $cleanUnit) {
+                    $catalog[$foundIdx]['unit'] = $cleanUnit;
+                    $changed = true;
+                }
+            } else {
+                $catalog[] = [
+                    'item' => $cleanItem,
+                    'unit' => $cleanUnit,
+                ];
+                $changed = true;
+            }
+        }
+
+        if ($changed) {
+            $options['nil_items_catalog'] = $catalog;
+            $departmentForm->update(['dropdown_options' => $options]);
+        }
+
+        return $catalog;
     }
 
     /**
@@ -1427,6 +1553,7 @@ class DepartmentReportController extends Controller
                     + ($data['section_c_maternity']['ophthalmology_surgery'] ?? 0)
                     + ($data['section_c_maternity']['orthopedic_surgery'] ?? 0)
                     + ($data['section_c_maternity']['gynecology_operation'] ?? 0),
+                'nil_items_count' => count($data['section_d_nil_items']['items'] ?? []),
             ],
             'laboratory' => [
                 'total_patients' => $data['section_a_volume']['total_patients'] ?? 0,
@@ -1451,7 +1578,7 @@ class DepartmentReportController extends Controller
     }
 
     /**
-     * Ensure all Inpatient patient counts are >= 0, Current Admissions (6:00 AM Shift Handover) never drops below 0,
+     * Ensure all Inpatient patient counts are >= 0, Current Admissions (7:30 AM Shift Handover) never drops below 0,
      * and all 4 Audit Source & Cross-Check confirmations are checked before submitting an official report.
      *
      * @param  array<string, mixed>  $formData
@@ -1474,7 +1601,7 @@ class DepartmentReportController extends Controller
             'total_discharged_c' => 'Total Discharged [C]',
             'referred_out_d' => 'Referred Out [D]',
             'deaths_today_e' => 'Deaths Today [E]',
-            'current_admissions_f' => 'Current Admissions (6:00 AM Shift Handover) [F]',
+            'current_admissions_f' => 'Current Admissions (7:30 AM Shift Handover) [F]',
             'total_patient_bed_days' => 'Total Patient Bed-Days',
         ];
 
@@ -1503,7 +1630,7 @@ class DepartmentReportController extends Controller
         $submittedF = isset($census['current_admissions_f']) ? (int) $census['current_admissions_f'] : $computedF;
 
         if ($computedF < 0 || $submittedF < 0) {
-            $errors['form_data.section_a_census.current_admissions_f'] = "Current Admissions (6:00 AM Shift Handover) cannot be less than 0 (calculated: {$computedF}).";
+            $errors['form_data.section_a_census.current_admissions_f'] = "Current Admissions (7:30 AM Shift Handover) cannot be less than 0 (calculated: {$computedF}).";
         }
 
         $nvdCount = (int) ($maternity['nvd_normal_delivery'] ?? 0);
@@ -1522,7 +1649,7 @@ class DepartmentReportController extends Controller
         if ($isSubmitting) {
             $auditChecks = is_array($census['audit_checks'] ?? null) ? $census['audit_checks'] : [];
             $requiredAuditChecks = [
-                'previous_handover_verified' => "Verified from yesterday's 6:00 AM handover register [A]",
+                'previous_handover_verified' => "Verified from yesterday's 7:30 AM handover register [A]",
                 'admissions_slips_crosschecked' => 'Cross-checked against Emergency & OPD admission slips [+B]',
                 'discharge_summaries_signed' => 'Physician discharge summaries signed & verified [-C]',
                 'mortality_certificates_logged' => 'Clinical death certificates completed & logged [-E]',

@@ -130,13 +130,38 @@ class HospitalAnalyticsPlatformTest extends TestCase
 
     public function test_department_form_editor_loads_with_dual_mode_support(): void
     {
+        $admin = User::where('role', 'admin')->firstOrFail();
         $pharmacyUser = User::factory()->create(['department' => 'pharmacy', 'role' => 'department_supervisor']);
-        $response = $this->actingAs($pharmacyUser)->get('/reports/create?department=pharmacy');
 
+        // Default: Mode B (Guided Form) is disabled unless explicitly enabled per department in Admin Settings
+        $response = $this->actingAs($pharmacyUser)->get('/reports/create?department=pharmacy');
         $response->assertStatus(200);
         $response->assertSee('ANL-PHM-01');
-        $response->assertSee('Mode A: Paper-Replica');
-        $response->assertSee('Mode B: Guided Form');
+        $response->assertDontSee('Mode B: Guided Form');
+
+        // Admin enables Mode B for Pharmacy in Hospital Settings
+        $this->actingAs($admin)->put(route('settings.hospital.update'), [
+            'hospital_name' => 'Kaafi Hospitals',
+            'tagline' => 'Specialized Hospital & Clinical Analytics Center',
+            'primary_color' => '#124E78',
+            'secondary_color' => '#1E293B',
+            'accent_color' => '#C81D25',
+            'currency' => '$',
+            'submission_deadline' => '08:30',
+            'active_beds_capacity' => 60,
+            'enable_mode_b' => [
+                'pharmacy' => '1',
+                'laboratory' => '0',
+                'emergency' => '0',
+                'inpatient' => '0',
+                'reception' => '0',
+            ],
+        ])->assertRedirect();
+
+        $enabledResponse = $this->actingAs($pharmacyUser)->get('/reports/create?department=pharmacy');
+        $enabledResponse->assertStatus(200);
+        $enabledResponse->assertSee('Mode A: Paper-Replica');
+        $enabledResponse->assertSee('Mode B: Guided Form');
     }
 
     public function test_cross_department_audit_service_executes_4_checks(): void
@@ -296,7 +321,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $editResponse->assertStatus(200);
         $editResponse->assertSee('opdPts: 42');
         $editResponse->assertSee('opdTests: 99');
-        $editResponse->assertSee('Loaded Saved Day');
+        $editResponse->assertSee('Saved Draft');
     }
 
     public function test_laboratory_report_stores_and_indexes_operational_qc_and_inventory_data(): void
@@ -979,11 +1004,11 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $recUser = User::factory()->create(['department' => 'reception', 'role' => 'department_supervisor']);
         $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
 
-        // 1. IPD form hides [D] Referred Out, shows 6:00 AM Handover & DAMA hover alt text, and Section C & OT
+        // 1. IPD form hides [D] Referred Out, shows 7:30 AM Handover & DAMA hover alt text, and Section C & OT
         $ipdForm = $this->actingAs($ipdUser)->get(route('reports.create', ['department' => 'inpatient', 'date' => '2026-11-28']));
         $ipdForm->assertOk();
         $ipdForm->assertDontSee('Referred Out to External Specialized Centers');
-        $ipdForm->assertSee('6:00 AM Shift Handover');
+        $ipdForm->assertSee('7:30 AM Shift Handover');
         $ipdForm->assertSee('Discharged Against Medical Advice');
         $ipdForm->assertSee('SECTION C — MATERNITY, LABOR, NEWBORN DELIVERY &amp; OT REGISTER', false);
         $ipdForm->assertSee('General Surgery');
@@ -1042,10 +1067,10 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $this->actingAs($ipdUser)->get(route('reports.show', $ipdReport))
             ->assertOk()
             ->assertSee('General Surgery (OT)')
-            ->assertSee('6:00 AM Shift Handover');
+            ->assertSee('7:30 AM Shift Handover');
         $this->actingAs($ipdUser)->get(route('reports.print', $ipdReport))
             ->assertOk()
-            ->assertSee('6:00 AM Shift Handover')
+            ->assertSee('7:30 AM Shift Handover')
             ->assertSee('General Surgery (OT)');
 
         // 3. Reception registers 10 patients (8 New OPD + 2 Outside Lab), while Lab logs 1 Outside & Doctor queue logs 7 -> Conflicts!
@@ -1250,7 +1275,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertSee('stepSectionCValue', false)
             ->assertSee('setSectionCValue', false)
             ->assertSee('allAuditChecksConfirmed', false)
-            ->assertSee("Verified from yesterday's 6:00 AM handover register", false);
+            ->assertSee("Verified from yesterday's 7:30 AM handover register", false);
 
         // 2. Submitting without checking all 4 Audit Source & Cross-Check boxes is blocked
         $this->actingAs($ipdUser)
@@ -1316,7 +1341,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $this->actingAs($ipdUser)->get(route('reports.print', $draftReport))
             ->assertOk()
             ->assertSee('Not Confirmed by Staff')
-            ->assertDontSee("Confirmed: Verified from yesterday's 6:00 AM handover register", false);
+            ->assertDontSee("Confirmed: Verified from yesterday's 7:30 AM handover register", false);
 
         // 4. Submitting with all 4 checks + full Section C data (deliveries + newborn/NICU + OT surgeries) sums all 9 fields (= 14)
         $this->actingAs($ipdUser)
@@ -1372,7 +1397,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $this->actingAs($ipdUser)->get(route('reports.show', $submittedReport))
             ->assertOk()
             ->assertSee('Sum Total: 14 (Deliveries: 3 &bull; OT Surgeries: 8 &bull; Births &amp; NICU: 4)', false)
-            ->assertSee("Confirmed: Verified from yesterday's 6:00 AM handover register", false);
+            ->assertSee("Confirmed: Verified from yesterday's 7:30 AM handover register", false);
 
         $this->actingAs($ipdUser)->get(route('reports.print', $submittedReport))
             ->assertOk()
@@ -1511,7 +1536,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
                 substr_count($html, 'x-model="shift"'),
                 "Department [{$dept}] should have exactly one shift selector, found redundant duplicate."
             );
-            $res->assertSee('Auto:');
+            $res->assertSee('Auto shift:');
         }
     }
 
@@ -2831,5 +2856,151 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $pharmJs = (string) file_get_contents(resource_path('js/i18n/pharmacy.js'));
         $this->assertStringContainsString('pharmacyPhrases', $pharmJs);
         $this->assertStringContainsString('receptionPhrases', $pharmJs);
+    }
+
+    public function test_emergency_and_ipd_shift_timings_and_minimalist_headers_across_departments(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+
+        // Emergency: Shift A (08:00-22:00), Shift B (22:00-08:00)
+        $this->assertSame('Shift A', DailyReport::determineCurrentShift(now()->setTime(8, 0), 'emergency'));
+        $this->assertSame('Shift A', DailyReport::determineCurrentShift(now()->setTime(21, 59), 'emergency'));
+        $this->assertSame('Shift B', DailyReport::determineCurrentShift(now()->setTime(22, 0), 'emergency'));
+        $this->assertSame('Shift B', DailyReport::determineCurrentShift(now()->setTime(7, 59), 'emergency'));
+
+        // Inpatient: Shift A (07:30-19:30), Shift B (19:30-07:30)
+        $this->assertSame('Shift A', DailyReport::determineCurrentShift(now()->setTime(7, 30), 'inpatient'));
+        $this->assertSame('Shift A', DailyReport::determineCurrentShift(now()->setTime(19, 29), 'inpatient'));
+        $this->assertSame('Shift B', DailyReport::determineCurrentShift(now()->setTime(19, 30), 'inpatient'));
+        $this->assertSame('Shift B', DailyReport::determineCurrentShift(now()->setTime(7, 29), 'inpatient'));
+
+        // Emergency form renders updated shift timings and hides Mode B by default
+        $erPage = $this->actingAs($admin)->get(route('reports.create', ['department' => 'emergency', 'date' => '2026-12-03']));
+        $erPage->assertOk()
+            ->assertSee('Shift A (8:00 AM - 10:00 PM)')
+            ->assertSee('Shift B (10:00 PM - 8:00 AM)')
+            ->assertDontSee('Mode B: Guided Form');
+
+        // IPD form renders updated 7:30 shift timings and hides Mode B by default
+        $ipdPage = $this->actingAs($admin)->get(route('reports.create', ['department' => 'inpatient', 'date' => '2026-12-03']));
+        $ipdPage->assertOk()
+            ->assertSee('Shift A (7:30 AM - 7:30 PM)')
+            ->assertSee('Shift B (7:30 PM - 7:30 AM)')
+            ->assertDontSee('Mode B: Guided Form');
+
+        // Admin Settings UI exposes per-department Mode B toggles
+        $this->actingAs($admin)->get(route('settings.hospital.edit'))
+            ->assertOk()
+            ->assertSee('Department Entry Modes (Mode B: Guided Form)');
+
+        // Enable Mode B selectively for Emergency via Department Form Settings
+        $erForm = DepartmentForm::forSlug('emergency');
+        $this->actingAs($admin)->put(route('settings.forms.update', $erForm), [
+            'cadence' => 'shift_based',
+            'enable_mode_b' => '1',
+        ])->assertRedirect();
+
+        $this->actingAs($admin)->get(route('reports.create', ['department' => 'emergency', 'date' => '2026-12-03']))
+            ->assertOk()
+            ->assertSee('Mode B: Guided Form');
+    }
+
+    public function test_ipd_nil_items_catalog_autosave_and_report_pdf_export(): void
+    {
+        $ipdUser = User::factory()->create(['department' => 'inpatient', 'role' => 'department_supervisor']);
+        $targetDate = '2026-12-04';
+        DailyReport::where('department', 'inpatient')->whereDate('report_date', $targetDate)->delete();
+
+        // 1. Saving a NIL item + unit via IPD dropdown-options endpoint stores it for reusable selection
+        $this->actingAs($ipdUser)
+            ->postJson(route('reports.ipd.dropdown-options'), [
+                'item' => 'IV Cannula 20G',
+                'unit' => 'Box',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('item', 'IV Cannula 20G')
+            ->assertJsonPath('unit', 'Box');
+
+        // 2. Autosave / store an IPD report with NIL items (both preset & custom) updates catalog with latest units
+        $this->actingAs($ipdUser)
+            ->post(route('reports.store'), [
+                'department' => 'inpatient',
+                'form_code' => 'ANL-IPD-03',
+                'report_date' => $targetDate,
+                'shift' => 'Shift A',
+                'status' => 'submitted',
+                'form_data' => [
+                    'header' => ['total_active_beds' => 60],
+                    'section_a_census' => [
+                        'previous_admissions_a' => 10,
+                        'newly_admitted_from_er' => 2,
+                        'newly_admitted_from_opd' => 0,
+                        'newly_admitted_b' => 2,
+                        'discharged_recovered_c1' => 1,
+                        'discharged_dama_c2' => 0,
+                        'total_discharged_c' => 1,
+                        'deaths_today_e' => 0,
+                        'current_admissions_f' => 11,
+                        'total_patient_bed_days' => 15,
+                        'audit_checks' => [
+                            'previous_handover_verified' => true,
+                            'admissions_slips_crosschecked' => true,
+                            'discharge_summaries_signed' => true,
+                            'mortality_certificates_logged' => true,
+                        ],
+                    ],
+                    'section_c_maternity' => [
+                        'nvd_normal_delivery' => 0,
+                        'c_section_delivery' => 0,
+                        'general_surgery' => 0,
+                        'ophthalmology_surgery' => 0,
+                        'orthopedic_surgery' => 0,
+                        'gynecology_operation' => 0,
+                        'newborn_male' => 0,
+                        'newborn_female' => 0,
+                        'nicu_admissions' => 0,
+                        'total_maternity_and_ot' => 0,
+                    ],
+                    'section_d_nil_items' => [
+                        'items' => [
+                            ['item' => 'IV Cannula 20G', 'unit' => 'Box', 'qty' => 4],
+                            ['item' => 'Normal Saline 0.9% 500ml', 'unit' => 'Carton', 'qty' => 6],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $report = DailyReport::where('department', 'inpatient')->whereDate('report_date', $targetDate)->firstOrFail();
+
+        // 3. Report show & A4 print display Section D NIL items & readable Shift A hours
+        $this->actingAs($ipdUser)->get(route('reports.show', $report))
+            ->assertOk()
+            ->assertSee('Shift A (7:30 AM - 7:30 PM)')
+            ->assertSee('Section D — IPD NIL / Out-of-Stock Items Register')
+            ->assertSee('IV Cannula 20G')
+            ->assertSee('Normal Saline 0.9% 500ml')
+            ->assertSee('Carton');
+
+        $this->actingAs($ipdUser)->get(route('reports.print', $report))
+            ->assertOk()
+            ->assertSee('Shift A (7:30 AM - 7:30 PM)')
+            ->assertSee('Section D — IPD NIL / Out-of-Stock Items Register')
+            ->assertSee('IV Cannula 20G')
+            ->assertSee('Normal Saline 0.9% 500ml')
+            ->assertSee('Carton');
+
+        // 4. Downloadable PDF succeeds cleanly
+        $pdfRes = $this->actingAs($ipdUser)->get(route('reports.download', $report));
+        $pdfRes->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertTrue(str_starts_with((string) $pdfRes->getContent(), '%PDF-'));
+
+        // 5. Next day IPD create page loads both items & units in reusable catalog for one-click selection
+        $nextDayCreate = $this->actingAs($ipdUser)->get(route('reports.create', ['department' => 'inpatient', 'date' => '2026-12-05']));
+        $nextDayCreate->assertOk()
+            ->assertSee('IV Cannula 20G')
+            ->assertSee('Normal Saline 0.9% 500ml')
+            ->assertSee('Carton');
     }
 }

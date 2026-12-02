@@ -6,10 +6,55 @@
     $isStealth = auth()->check() && (auth()->user()->isStealthSuperAdmin() || auth()->user()->is_stealth || auth()->user()->role === 'superadmin');
     $primaryAdmin = \App\Models\User::where('email', 'muse@kaafihospitals.org')->orWhere('role', 'admin')->first();
     $displayLeadStaff = $report->lead_staff_name ?? ($isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : auth()->user()->name);
+    $enableModeB = $departmentForm?->isGuidedModeEnabled() ?? false;
+    $ipdShiftOptions = [
+        '24-Hour Daily Summary' => '24-Hour Daily Summary (7:30 AM - 7:30 AM)',
+        'Shift A' => 'Shift A (7:30 AM - 7:30 PM)',
+        'Shift B' => 'Shift B (7:30 PM - 7:30 AM)',
+    ];
+    if (! empty($shift) && ! array_key_exists($shift, $ipdShiftOptions)) {
+        $ipdShiftOptions[$shift] = \App\Models\DailyReport::getShiftLabel($shift, 'inpatient');
+    }
 
     $secA = $formData['section_a_census'] ?? [];
     $auditChecks = $secA['audit_checks'] ?? [];
     $secC = $formData['section_c_maternity'] ?? [];
+
+    $rawNilItems = $formData['section_d_nil_items']['items'] ?? [];
+    $initialNilItems = [];
+    foreach (is_array($rawNilItems) ? $rawNilItems : [] as $nilRow) {
+        if (! is_array($nilRow)) {
+            continue;
+        }
+        $itemName = trim((string) ($nilRow['item'] ?? ($nilRow['item_name'] ?? '')));
+        if ($itemName === '') {
+            continue;
+        }
+        $initialNilItems[] = [
+            'item' => $itemName,
+            'unit' => trim((string) ($nilRow['unit'] ?? 'Pcs')) ?: 'Pcs',
+            'qty' => max(0, (int) ($nilRow['qty'] ?? ($nilRow['quantity'] ?? 0))),
+        ];
+    }
+
+    $rawNilCatalog = $departmentForm?->dropdown_options['nil_items_catalog'] ?? [];
+    $initialNilCatalog = [];
+    $seenCatalogLower = [];
+    foreach (array_merge(is_array($rawNilCatalog) ? $rawNilCatalog : [], $initialNilItems) as $catRow) {
+        if (! is_array($catRow)) {
+            continue;
+        }
+        $catItem = trim((string) ($catRow['item'] ?? ($catRow['item_name'] ?? '')));
+        $catUnit = trim((string) ($catRow['unit'] ?? 'Pcs')) ?: 'Pcs';
+        if ($catItem === '') {
+            continue;
+        }
+        $lowerKey = mb_strtolower($catItem);
+        if (! isset($seenCatalogLower[$lowerKey])) {
+            $seenCatalogLower[$lowerKey] = count($initialNilCatalog);
+            $initialNilCatalog[] = ['item' => $catItem, 'unit' => $catUnit];
+        }
+    }
     $hasReceptionReport = ! empty($crossDeptSync['has_reception_report']);
     $recOpdAdmissionsHint = (int) ($crossDeptSync['reception_new_opd'] ?? 0);
     $hasErReport = ! empty($crossDeptSync['has_er_report']);
@@ -39,7 +84,7 @@ function inpatientReportForm() {
     return {
         viewMode: 'paper',
         reportDate: '{{ $date }}',
-        shift: '24-Hour Daily Summary',
+        shift: '{{ $shift ?? '24-Hour Daily Summary' }}',
         ipdLead: {!! json_encode($displayLeadStaff) !!},
         activeBeds: {{ (int) ($formData['header']['total_active_beds'] ?? ($hospital->extra_metadata['active_beds_capacity'] ?? 60)) }},
 
@@ -71,8 +116,19 @@ function inpatientReportForm() {
             const today = '{{ \Carbon\Carbon::today()->toDateString() }}';
             this.navigateToDate(today);
         },
+        changeShift(newShift) {
+            if (!newShift) return;
+            this.shift = newShift;
+            @if($mode === 'create')
+                const url = new URL('{{ route("reports.create") }}', window.location.origin);
+                url.searchParams.set('department', 'inpatient');
+                url.searchParams.set('date', this.reportDate);
+                url.searchParams.set('shift', newShift);
+                window.location.href = url.toString();
+            @endif
+        },
 
-        // Section A: 6:00 AM Shift Handover Self-Balancing Formula [A] + [B] - [C] - [E] = [F]
+        // Section A: 7:30 AM Shift Handover Self-Balancing Formula [A] + [B] - [C] - [E] = [F]
         censusA: {{ $initialCensusA }},
         admittedFromEr: {{ $initialAdmittedFromEr }},
         admittedFromOpd: {{ max(0, (int) ($secA['newly_admitted_from_opd'] ?? 0)) }},
@@ -124,6 +180,123 @@ function inpatientReportForm() {
         sectionCModalOpen: false,
         sectionCErrorField: '',
         sectionCErrorMessage: '',
+
+        // Section D: IPD NIL / Out-of-Stock Items (Item, Unit, Qty + Reusable Saved Catalog)
+        nilItems: {!! json_encode($initialNilItems, JSON_UNESCAPED_SLASHES) !!},
+        nilCatalog: {!! json_encode($initialNilCatalog, JSON_UNESCAPED_SLASHES) !!},
+        nilUnitOptions: ['Box', 'Pcs', 'Pack', 'Bottle', 'Vial', 'Ampoule', 'Roll', 'Pair', 'Set', 'Bag', 'Tube', 'Kit'],
+        nilSelectedCatalogItem: '',
+        nilDraft: { item: '', unit: 'Box', qty: 1 },
+        nilError: '',
+        nilSavedNotice: '',
+
+        onSelectSavedNilItem(itemName) {
+            const clean = String(itemName || '').trim();
+            if (!clean) {
+                return;
+            }
+            const match = this.nilCatalog.find(c => String(c.item || '').toLowerCase() === clean.toLowerCase());
+            this.nilDraft.item = match ? match.item : clean;
+            if (match && match.unit) {
+                this.nilDraft.unit = match.unit;
+            }
+            this.nilError = '';
+            this.$nextTick(() => this.$refs.ipdNilQtyInput?.focus());
+        },
+
+        onNilItemInput(rawName) {
+            const clean = String(rawName || '').trim();
+            this.nilDraft.item = rawName;
+            this.nilError = '';
+            if (!clean) return;
+            const match = this.nilCatalog.find(c => String(c.item || '').toLowerCase() === clean.toLowerCase());
+            if (match && match.unit) {
+                this.nilDraft.unit = match.unit;
+            }
+        },
+
+        async persistNilCatalogEntry(itemName, unitName) {
+            const cleanItem = String(itemName || '').trim();
+            const cleanUnit = String(unitName || '').trim();
+            if (!cleanItem || !cleanUnit) return;
+
+            const existingIdx = this.nilCatalog.findIndex(c => String(c.item || '').toLowerCase() === cleanItem.toLowerCase());
+            if (existingIdx >= 0) {
+                this.nilCatalog[existingIdx].unit = cleanUnit;
+            } else {
+                this.nilCatalog.push({ item: cleanItem, unit: cleanUnit });
+            }
+
+            try {
+                const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+                const res = await fetch('{{ route("reports.ipd.dropdown-options") }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': token,
+                    },
+                    body: JSON.stringify({ item: cleanItem, unit: cleanUnit }),
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (Array.isArray(data.catalog)) {
+                        this.nilCatalog = data.catalog;
+                    }
+                }
+            } catch (e) {}
+        },
+
+        addNilItem() {
+            const itemName = String(this.nilDraft.item || '').replace(/\s+/g, ' ').trim();
+            const unitName = String(this.nilDraft.unit || '').replace(/\s+/g, ' ').trim();
+            const qtyVal = Math.max(0, parseInt(this.nilDraft.qty ?? 1, 10) || 0);
+
+            if (!itemName) {
+                this.nilError = 'Please select or enter an item name.';
+                this.$nextTick(() => this.$refs.ipdNilItemInput?.focus());
+                return;
+            }
+            if (!unitName) {
+                this.nilError = 'Please specify a unit (e.g. Box, Pcs, Bottle).';
+                return;
+            }
+
+            const existingRow = this.nilItems.find(
+                r => String(r.item || '').toLowerCase() === itemName.toLowerCase()
+                  && String(r.unit || '').toLowerCase() === unitName.toLowerCase()
+            );
+            if (existingRow) {
+                existingRow.qty = Math.max(0, parseInt(existingRow.qty || 0, 10) + qtyVal);
+            } else {
+                this.nilItems.push({ item: itemName, unit: unitName, qty: qtyVal });
+            }
+
+            this.nilError = '';
+            this.nilSavedNotice = `Saved "${itemName}" (${unitName}) for future selection`;
+            setTimeout(() => { if (this.nilSavedNotice.includes(itemName)) this.nilSavedNotice = ''; }, 4000);
+
+            this.nilDraft = { item: '', unit: unitName, qty: 1 };
+            this.nilSelectedCatalogItem = '';
+            this.persistNilCatalogEntry(itemName, unitName);
+            this.performAutosave();
+            this.$nextTick(() => window.lucide?.createIcons());
+        },
+
+        updateNilItemRow(row) {
+            row.qty = Math.max(0, parseInt(row.qty || 0, 10) || 0);
+            const cleanItem = String(row.item || '').trim();
+            const cleanUnit = String(row.unit || '').trim();
+            if (cleanItem && cleanUnit) {
+                this.persistNilCatalogEntry(cleanItem, cleanUnit);
+            }
+            this.performAutosave();
+        },
+
+        removeNilItem(index) {
+            this.nilItems.splice(index, 1);
+            this.performAutosave();
+        },
 
         // Computed Properties (Well-linked & live)
         get confirmedAuditCheckCount() {
@@ -361,7 +534,7 @@ function inpatientReportForm() {
                 this[field] = prevVal;
                 if (inputEl) inputEl.value = prevVal;
                 this.censusErrorField = field;
-                this.censusErrorMessage = 'Input refused: Reducing admissions or increasing outflows to ' + parsed + ' would drop Current Admissions (6:00 AM Shift Handover) below 0 (' + attemptedTotal + '). Must stay 0 or above.';
+                this.censusErrorMessage = 'Input refused: Reducing admissions or increasing outflows to ' + parsed + ' would drop Current Admissions (7:30 AM Shift Handover) below 0 (' + attemptedTotal + '). Must stay 0 or above.';
                 return false;
             }
 
@@ -433,7 +606,7 @@ function inpatientReportForm() {
         recalcCensus() {
             if (this.calculatedEndingF < 0) {
                 this.censusErrorField = 'currentCensusF';
-                this.censusErrorMessage = 'Warning: Current Admissions (6:00 AM Shift Handover) cannot be less than 0.';
+                this.censusErrorMessage = 'Warning: Current Admissions (7:30 AM Shift Handover) cannot be less than 0.';
                 this.currentCensusF = 0;
                 return;
             }
@@ -505,6 +678,9 @@ function inpatientReportForm() {
                                 mortalityCertificatesLogged: Boolean(data.auditChecks.mortalityCertificatesLogged),
                             };
                         }
+                        if (Array.isArray(data.nilItems)) {
+                            this.nilItems = data.nilItems;
+                        }
                         this.lastAutosavedAt = 'Restored';
                         this.autosaveStatus = 'local';
                     }
@@ -537,7 +713,8 @@ function inpatientReportForm() {
                     nicuAdmissions: this.nicuAdmissions,
                     censusAManualOverride: this.censusAManualOverride,
                     erAdmittedManualOverride: this.erAdmittedManualOverride,
-                    auditChecks: this.auditChecks
+                    auditChecks: this.auditChecks,
+                    nilItems: this.nilItems
                 };
                 localStorage.setItem(this.autosaveKey, JSON.stringify(dataToSave));
                 if (window.HospitalReportAutosave) {
@@ -565,7 +742,7 @@ function inpatientReportForm() {
             }
             if (this.calculatedEndingF < 0 || this.currentCensusF < 0) {
                 this.censusErrorField = 'currentCensusF';
-                this.censusErrorMessage = 'Cannot submit: Current Admissions (6:00 AM Shift Handover) must be 0 or above.';
+                this.censusErrorMessage = 'Cannot submit: Current Admissions (7:30 AM Shift Handover) must be 0 or above.';
                 return;
             }
             if (this.totalLiveBirths !== this.totalDeliveries) {
@@ -591,7 +768,7 @@ function inpatientReportForm() {
         async saveDraft() {
             if (this.calculatedEndingF < 0 || this.currentCensusF < 0) {
                 this.censusErrorField = 'currentCensusF';
-                this.censusErrorMessage = 'Cannot save: Current Admissions (6:00 AM Shift Handover) must be 0 or above.';
+                this.censusErrorMessage = 'Cannot save: Current Admissions (7:30 AM Shift Handover) must be 0 or above.';
                 return;
             }
             if (window.HospitalReportAutosave) {
@@ -651,153 +828,40 @@ function inpatientReportForm() {
     @endif
 
     {{-- ═══════════════════════════════════════════════════════════
-         UNIFIED SECONDARY CONTROL HEADER & OPERATIONAL TOOLBAR
+         MINIMALIST DEPARTMENT CONTROL HEADER
          ═══════════════════════════════════════════════════════════ --}}
-    <div class="no-print hc-card p-3 lg:p-4 space-y-3 shadow-xs">
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <div class="w-8 h-8 rounded-lg bg-[var(--hc-info)] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-                    <i data-lucide="bed" class="w-4 h-4"></i>
-                </div>
-                <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                    <span class="hc-badge hc-badge-brand font-mono font-bold text-xs shrink-0">ANL-IPD-03</span>
-                    <h1 class="text-sm lg:text-base font-bold text-[var(--hc-text)] tracking-tight">
-                        Inpatient Department (IPD) Bed Census &amp; OT Register
-                    </h1>
-                    @if($mode === 'edit')
-                        <span class="hc-badge hc-badge-brand text-[10px] inline-flex items-center gap-1 font-semibold">
-                            <i data-lucide="database" class="w-2.5 h-2.5"></i> Loaded Saved Day
-                        </span>
-                    @endif
-                </div>
-            </div>
+    <x-reports.minimal-top-bar
+        department-slug="inpatient"
+        form-code="ANL-IPD-03"
+        icon="bed"
+        accent-class="bg-[var(--hc-info)]"
+        title="Inpatient (IPD) &amp; OT"
+        :lead-name="$displayLeadStaff"
+        :mode="$mode"
+        :enable-mode-b="$enableModeB"
+        :shift-options="$ipdShiftOptions"
+        :auto-shift="$autoShift ?? null"
+        :report="$report ?? null">
+        <x-slot:controls>
+            <label class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-xs">
+                <span class="text-[11px] font-semibold text-[var(--hc-text-muted)]">Beds</span>
+                <input type="number" min="1" x-model.number="activeBeds"
+                       class="bg-transparent border-0 w-12 text-center font-bold font-mono text-xs text-[var(--hc-text)] outline-none p-0">
+            </label>
+        </x-slot:controls>
 
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-xs"
-                     title="Autosave is always on and syncs directly to the database">
-                    <template x-if="autosaveStatus === 'saving'">
-                        <span class="flex items-center gap-1 text-[var(--hc-warning)] font-mono text-[11px]">
-                            <i data-lucide="loader-2" class="w-3 h-3 animate-spin"></i>
-                            <span>Saving...</span>
-                        </span>
-                    </template>
-                    <template x-if="autosaveStatus === 'saved'">
-                        <span class="flex items-center gap-1 text-[var(--hc-success)] font-semibold text-[11px]">
-                            <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
-                            <span x-text="'Autosaved ' + (lastAutosavedAt || '')"></span>
-                        </span>
-                    </template>
-                    <template x-if="autosaveStatus === 'local'">
-                        <span class="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium text-[11px]">
-                            <i data-lucide="hard-drive" class="w-3 h-3"></i>
-                            <span>Local Draft</span>
-                        </span>
-                    </template>
-                    <template x-if="autosaveStatus === 'idle'">
-                        <span class="flex items-center gap-1 text-[var(--hc-text-muted)] text-[11px]">
-                            <i data-lucide="shield-check" class="w-3 h-3 text-[var(--hc-success)]"></i>
-                            <span class="hidden sm:inline">Autosave: Always On</span>
-                        </span>
-                    </template>
-                </div>
-
-                <div class="flex items-center bg-[var(--hc-surface-alt)] p-0.5 rounded border border-[var(--hc-border)] text-xs font-bold">
-                    <button type="button" @click="viewMode = 'paper'"
-                            :style="viewMode === 'paper' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted);'"
-                            class="px-2.5 py-0.5 rounded transition flex items-center gap-1 text-[11px]">
-                        <i data-lucide="file-text" class="w-3 h-3"></i>
-                        <span>Mode A: Paper-Replica</span>
-                    </button>
-                    <button type="button" @click="viewMode = 'guided'"
-                            :style="viewMode === 'guided' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted);'"
-                            class="px-2.5 py-0.5 rounded transition flex items-center gap-1 text-[11px]">
-                        <i data-lucide="layout-list" class="w-3 h-3"></i>
-                        <span>Mode B: Guided Form</span>
-                    </button>
-                </div>
-
-                <div class="flex items-center gap-1.5">
-                    @include('reports.forms.partials.shift-readiness', ['departmentSlug' => 'inpatient'])
-                    <button type="button" @click="openA4Preview = true" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Preview A4 report layout without saving">
-                        <i data-lucide="eye" class="w-3.5 h-3.5"></i>
-                        <span>Preview</span>
-                    </button>
-                    <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Save draft to server now and stay on this page">
-                        <i data-lucide="save" class="w-3.5 h-3.5"></i>
-                        <span class="hidden sm:inline">Save Draft</span>
-                    </button>
-                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
-                            class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold"
-                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
-                            :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'">
-                        <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
-                        <span x-text="alreadySubmitted ? 'Already Submitted' : 'Submit Report'">Submit Report</span>
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <template x-if="serverSaveToast">
-            <div class="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-between">
-                <span x-text="serverSaveToast"></span>
-                <button type="button" @click="serverSaveToast = ''" class="font-bold">&times;</button>
-            </div>
-        </template>
-
-        {{-- Row 2: Operational Parameters & Metric Badges --}}
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-2 border-t border-[var(--hc-border)] text-xs">
-            <div class="flex flex-wrap items-center gap-2">
-                <div class="inline-flex items-center rounded-md border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] p-0.5">
-                    <button type="button" @click="prevDay()" class="btn-ghost btn-xs px-1.5 py-1 text-[var(--hc-text-muted)] hover:text-[var(--hc-text)]">
-                        <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
-                    </button>
-                    <div class="flex items-center px-1.5 gap-1 border-x border-[var(--hc-border)]">
-                        <i data-lucide="calendar" class="w-3.5 h-3.5 text-[var(--hc-text-muted)]"></i>
-                        <input type="date" :value="reportDate" @change="navigateToDate($event.target.value)"
-                               class="bg-transparent border-none text-xs font-bold font-mono text-[var(--hc-text)] outline-none cursor-pointer p-0 h-auto">
-                    </div>
-                    <button type="button" @click="nextDay()" class="btn-ghost btn-xs px-1.5 py-1 text-[var(--hc-text-muted)] hover:text-[var(--hc-text)]">
-                        <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
-                    </button>
-                    <button type="button" @click="goToToday()" class="px-2 py-0.5 text-[11px] font-bold rounded transition ml-0.5"
-                            :style="reportDate === '{{ \Carbon\Carbon::today()->toDateString() }}' ? 'background: var(--color-primary); color: white;' : 'color: var(--hc-text-muted);'">
-                        Today
-                    </button>
-                </div>
-
-                <div class="flex items-center gap-1">
-                    <span class="text-[var(--hc-text-muted)] text-[11px] font-semibold hidden lg:inline">Active Beds:</span>
-                    <input type="number" x-model.number="activeBeds" class="hc-input w-16 text-center font-bold text-xs py-1 px-1.5">
-                </div>
-
-                <div class="flex items-center gap-1.5">
-                    <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100">
-                        <i data-lucide="user-check" class="w-3.5 h-3.5 text-emerald-500"></i>
-                        <span>{{ $displayLeadStaff }}</span>
-                        <span class="text-[10px] text-slate-400 font-mono font-normal">Handover 6:00 AM</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-1.5">
-                <div class="hc-badge hc-badge-brand text-xs py-0.5">
-                    <i data-lucide="users" class="w-3 h-3"></i>
-                    <span x-text="currentCensusF + ' Inpatients [F]'"></span>
-                </div>
-                <div class="hc-badge hc-badge-success text-xs py-0.5">
-                    <span class="status-dot status-dot-success"></span>
-                    <span x-text="bedOccupancyRate + '% BOR'"></span>
-                </div>
-                <div class="hc-badge text-xs py-0.5" :class="isCensusBalanced ? 'hc-badge-success' : 'hc-badge-danger'">
-                    <span class="status-dot" :class="isCensusBalanced ? 'status-dot-success' : 'status-dot-danger'"></span>
-                    <span x-text="isCensusBalanced ? 'Formula Balanced' : 'Census Mismatch'"></span>
-                </div>
-                <div class="hc-badge hc-badge-purple text-xs py-0.5">
-                    <span class="font-mono" x-text="sectionCSum + ' Maternity & OT'"></span>
-                </div>
-            </div>
-        </div>
-    </div>
+        <x-slot:metrics>
+            <span class="font-mono font-semibold text-[var(--hc-text)]" x-text="currentCensusF + ' Inpatients [F]'"></span>
+            <span>&middot;</span>
+            <span class="font-mono" x-text="bedOccupancyRate + '% BOR'"></span>
+            <span>&middot;</span>
+            <span class="font-mono font-semibold"
+                  :class="isCensusBalanced ? 'text-[var(--hc-success)]' : 'text-[var(--hc-danger)]'"
+                  x-text="isCensusBalanced ? 'Balanced' : 'Mismatch'"></span>
+            <span>&middot;</span>
+            <span class="font-mono" x-text="nilItems.length + ' NIL'"></span>
+        </x-slot:metrics>
+    </x-reports.minimal-top-bar>
 
     {{-- Hidden Submit Form (All Section C fields explicitly default to 0) --}}
     <form id="ipd-submit-form" autocomplete="off" data-report-id="{{ $report?->id ?? '' }}" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
@@ -843,6 +907,15 @@ function inpatientReportForm() {
         <input type="hidden" name="form_data[section_c_maternity][total_ot_surgeries]" :value="totalOtSurgeries">
         <input type="hidden" name="form_data[section_c_maternity][total_live_births]" :value="totalLiveBirths">
         <input type="hidden" name="form_data[section_c_maternity][total_maternity_and_ot]" :value="sectionCSum">
+
+        {{-- Section D: IPD NIL / Out-of-Stock Items --}}
+        <template x-for="(nilRow, nIdx) in nilItems" :key="'h-nil-'+nIdx">
+            <div>
+                <input type="hidden" :name="`form_data[section_d_nil_items][items][${nIdx}][item]`" :value="nilRow.item">
+                <input type="hidden" :name="`form_data[section_d_nil_items][items][${nIdx}][unit]`" :value="nilRow.unit">
+                <input type="hidden" :name="`form_data[section_d_nil_items][items][${nIdx}][qty]`" :value="nilRow.qty">
+            </div>
+        </template>
     </form>
 
     {{-- ═══════════════════════════════════════════════════════════
@@ -865,7 +938,7 @@ function inpatientReportForm() {
                                 {{ $hospital->hospital_name }}
                             </h1>
                             <p class="text-xs font-semibold text-[var(--hc-text-muted)]">
-                                INPATIENT DEPARTMENT (IPD) 6:00 AM SHIFT HANDOVER BED CENSUS &amp; OT REGISTER
+                                INPATIENT DEPARTMENT (IPD) 7:30 AM SHIFT HANDOVER BED CENSUS &amp; OT REGISTER
                             </p>
                         </div>
                     </div>
@@ -873,7 +946,7 @@ function inpatientReportForm() {
                         <div class="inline-block px-2.5 py-1 bg-[var(--hc-text)] text-[var(--hc-surface)] font-mono font-bold text-xs rounded">
                             FORM ID: ANL-IPD-03
                         </div>
-                        <div class="text-[10px] text-[var(--hc-text-muted)] font-mono mt-1">SHIFT HANDOVER 6:00 AM</div>
+                        <div class="text-[10px] text-[var(--hc-text-muted)] font-mono mt-1">SHIFT A: 7:30 AM - 7:30 PM &bull; SHIFT B: 7:30 PM - 7:30 AM</div>
                     </div>
                 </div>
 
@@ -899,7 +972,7 @@ function inpatientReportForm() {
             <div class="paper-section">
                 <div class="paper-section-header flex items-center justify-between flex-wrap gap-2">
                     <span class="text-xs font-bold uppercase tracking-wider text-[var(--hc-text)]">
-                        SECTION A — STRICT SELF-BALANCING DAILY BED CENSUS RECONCILIATION (6:00 AM HANDOVER)
+                        SECTION A — STRICT SELF-BALANCING DAILY BED CENSUS RECONCILIATION (7:30 AM HANDOVER)
                     </span>
                     <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
                         <template x-if="hasYesterdayIpdReport">
@@ -986,7 +1059,7 @@ function inpatientReportForm() {
                     <tbody>
                         <tr>
                             <td class="font-bold font-mono text-center text-[var(--hc-text-muted)]">[A]</td>
-                            <td class="font-semibold text-[var(--hc-text)]">Previous Admissions (6:00 AM Opening Census)</td>
+                            <td class="font-semibold text-[var(--hc-text)]">Previous Admissions (7:30 AM Opening Census)</td>
                             <td class="text-center">
                                 <input type="number" min="0" :value="censusA" @input="setCensusValue('censusA', $event.target.value, $event.target)"
                                        :class="censusErrorField === 'censusA' ? 'border-rose-500 ring-2 ring-rose-500/40 bg-rose-500/10 text-rose-600' : (isPreviousCensusConflict ? 'border-amber-500 ring-2 ring-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300' : '')"
@@ -1003,7 +1076,7 @@ function inpatientReportForm() {
                                        :class="auditChecks.previousHandoverVerified ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : (auditCheckError ? 'border-rose-500 ring-1 ring-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300' : 'border-[var(--hc-border)] bg-[var(--hc-surface-alt)] text-[var(--hc-text)]')">
                                     <input type="checkbox" x-model="auditChecks.previousHandoverVerified" @change="if(allAuditChecksConfirmed) auditCheckError = ''; performAutosave()"
                                            class="mt-0.5 h-3.5 w-3.5 rounded border-slate-400 text-emerald-600 focus:ring-emerald-500 shrink-0">
-                                    <span class="text-[11px] font-medium leading-snug">Verified from yesterday's 6:00 AM handover register</span>
+                                    <span class="text-[11px] font-medium leading-snug">Verified from yesterday's 7:30 AM handover register</span>
                                 </label>
                             </td>
                         </tr>
@@ -1078,7 +1151,7 @@ function inpatientReportForm() {
                         <tr class="bg-[var(--hc-surface-alt)] font-bold text-xs border-t-2 border-[var(--hc-text)]"
                             :class="censusErrorMessage ? 'bg-rose-500/10 border-rose-500' : ''">
                             <td class="font-mono text-center text-[var(--color-primary)]">[=F]</td>
-                            <td class="text-[var(--hc-text)] uppercase">CURRENT ADMISSIONS (6:00 AM Shift Handover)</td>
+                            <td class="text-[var(--hc-text)] uppercase">CURRENT ADMISSIONS (7:30 AM Shift Handover)</td>
                             <td class="text-center">
                                 <input type="number" min="0" :value="currentCensusF" @input="setCensusValue('currentCensusF', $event.target.value, $event.target)"
                                        :class="censusErrorField === 'currentCensusF' ? 'border-rose-500 ring-2 ring-rose-500/40 bg-rose-500/10 text-rose-600' : ''"
@@ -1174,10 +1247,13 @@ function inpatientReportForm() {
                 </div>
             </div>
 
+            {{-- Section D: IPD NIL / Out-of-Stock Items --}}
+            @include('reports.forms.partials.ipd-nil-items')
+
             <div class="pt-4 mt-6 border-t-2 border-[var(--hc-text)] flex flex-col sm:flex-row items-center justify-between text-xs text-[var(--hc-text-muted)]">
                 <div>
                     <div>IPD Charge Nurse / Ward Supervisor: <strong class="text-[var(--hc-text)]" x-text="ipdLead"></strong></div>
-                    <div class="text-[11px] font-mono mt-0.5">Mathematical Balance Certified via Daily Census Engine (6:00 AM)</div>
+                    <div class="text-[11px] font-mono mt-0.5">Mathematical Balance Certified via Daily Census Engine (Shift A: 7:30 AM – 7:30 PM | Shift B: 7:30 PM – 7:30 AM)</div>
                 </div>
                 <div class="text-right mt-2 sm:mt-0">
                     <div class="text-[var(--hc-success)] font-mono font-bold">MATHEMATICAL BALANCE CERTIFIED</div>
@@ -1186,6 +1262,7 @@ function inpatientReportForm() {
         </div>
     </div>
 
+    @if($enableModeB)
     {{-- ═══════════════════════════════════════════════════════════
          MODE B: MODERN GUIDED FORM VIEW
          ═══════════════════════════════════════════════════════════ --}}
@@ -1197,7 +1274,7 @@ function inpatientReportForm() {
                 </div>
                 <div>
                     <h2 class="text-base font-bold text-[var(--hc-text)]">Mode B — Fast Step-by-Step Bed Census Balancing</h2>
-                    <p class="text-xs text-[var(--hc-text-muted)]">Auto-calculating [A+B-C-E=F] &bull; 6:00 AM Shift Handover</p>
+                    <p class="text-xs text-[var(--hc-text-muted)]">Auto-calculating [A+B-C-E=F] &bull; 7:30 AM Shift Handover</p>
                 </div>
             </div>
             <div class="flex items-center gap-3 text-xs">
@@ -1221,7 +1298,7 @@ function inpatientReportForm() {
             <div class="flex items-center justify-between pb-3 border-b border-[var(--hc-border)]">
                 <div class="flex items-center gap-2">
                     <span class="hc-badge hc-badge-brand">SECTION A</span>
-                    <h3 class="text-sm font-bold text-[var(--hc-text)]">Bed Census Reconciliation Formula (6:00 AM Handover)</h3>
+                    <h3 class="text-sm font-bold text-[var(--hc-text)]">Bed Census Reconciliation Formula (7:30 AM Handover)</h3>
                 </div>
                 <div class="text-xs font-mono font-semibold" :style="isCensusBalanced ? 'color: var(--hc-success);' : 'color: var(--hc-danger);'">
                     Formula: [<span x-text="censusA"></span> + <span x-text="newlyAdmittedB"></span> - <span x-text="totalDischargesC"></span> - <span x-text="deathsE"></span>] = <strong x-text="calculatedEndingF"></strong>
@@ -1255,7 +1332,7 @@ function inpatientReportForm() {
                 <div class="p-4 rounded-md border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] space-y-2"
                      :class="censusErrorField === 'censusA' ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-500/5' : (isPreviousCensusConflict ? 'border-amber-500 ring-2 ring-amber-500/30 bg-amber-500/5' : '')">
                     <span class="font-bold text-xs text-[var(--hc-text)]">1. Previous Admissions [A]</span>
-                    <p class="text-[11px] text-[var(--hc-text-muted)]">6:00 AM handover starting census</p>
+                    <p class="text-[11px] text-[var(--hc-text-muted)]">7:30 AM handover starting census</p>
                     <div class="flex items-center gap-1 pt-1">
                         <button type="button" @click="stepCensusValue('censusA', -1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">-</button>
                         <input type="number" min="0" :value="censusA" @input="setCensusValue('censusA', $event.target.value, $event.target)" class="hc-input text-center font-bold text-sm w-24">
@@ -1327,7 +1404,7 @@ function inpatientReportForm() {
 
                 <div class="p-3 rounded-md border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] space-y-1"
                      :class="censusErrorField === 'currentCensusF' ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-500/5' : ''">
-                    <span class="text-xs font-bold block text-[var(--color-primary)]">Current Admissions (6:00 AM Handover) [=F]</span>
+                    <span class="text-xs font-bold block text-[var(--color-primary)]">Current Admissions (7:30 AM Handover) [=F]</span>
                     <div class="flex items-center gap-1">
                         <button type="button" @click="stepCensusValue('currentCensusF', -1)" class="w-7 h-7 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold">-</button>
                         <input type="number" min="0" :value="currentCensusF" @input="setCensusValue('currentCensusF', $event.target.value, $event.target)" class="hc-input text-center font-bold text-sm w-20" :style="isCensusBalanced ? 'border-color: var(--hc-success); color: var(--hc-success);' : 'border-color: var(--hc-danger); color: var(--hc-danger);'">
@@ -1354,7 +1431,7 @@ function inpatientReportForm() {
                     <label class="flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition select-none"
                            :class="auditChecks.previousHandoverVerified ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : 'border-[var(--hc-border)] bg-[var(--hc-surface)] text-[var(--hc-text)]'">
                         <input type="checkbox" x-model="auditChecks.previousHandoverVerified" @change="if(allAuditChecksConfirmed) auditCheckError = ''; performAutosave()" class="mt-0.5 h-3.5 w-3.5 rounded border-slate-400 text-emerald-600 shrink-0">
-                        <span><strong>[A]</strong> Verified from yesterday's 6:00 AM handover register</span>
+                        <span><strong>[A]</strong> Verified from yesterday's 7:30 AM handover register</span>
                     </label>
                     <label class="flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition select-none"
                            :class="auditChecks.admissionsSlipsCrosschecked ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : 'border-[var(--hc-border)] bg-[var(--hc-surface)] text-[var(--hc-text)]'">
@@ -1396,7 +1473,13 @@ function inpatientReportForm() {
                 </button>
             </div>
         </div>
+
+        <!-- Guided Section D: IPD NIL Items -->
+        <div class="hc-card">
+            @include('reports.forms.partials.ipd-nil-items')
+        </div>
     </div>
+    @endif
 
     {{-- ═══════════════════════════════════════════════════════════
          SECTION C POPUP MODAL: MATERNITY, NEWBORN & OT SURGERIES
@@ -1523,7 +1606,7 @@ function inpatientReportForm() {
                 <div>
                     <span class="hc-badge hc-badge-brand font-mono">FORM: ANL-IPD-03</span>
                     <h2 class="text-base font-bold text-[var(--hc-text)] mt-1">
-                        Inpatient Bed Census (6:00 AM Handover) &amp; OT Verification
+                        Inpatient Bed Census (7:30 AM Handover) &amp; OT Verification
                     </h2>
                 </div>
                 <div class="flex items-center gap-2">
@@ -1546,19 +1629,19 @@ function inpatientReportForm() {
                                     </div>
                                     <div>
                                         <h1 class="text-lg font-black uppercase tracking-wider text-[var(--hc-text)]">{{ $hospital->hospital_name ?? 'KAAFI HOSPITAL' }}</h1>
-                                        <p class="text-xs font-semibold text-[var(--hc-text-muted)]">INPATIENT CARE, 6:00 AM BED CENSUS &amp; OT RECONCILIATION</p>
+                                        <p class="text-xs font-semibold text-[var(--hc-text-muted)]">INPATIENT CARE, 7:30 AM BED CENSUS &amp; OT RECONCILIATION</p>
                                     </div>
                                 </div>
                                 <div class="text-right font-mono text-xs">
                                     <div class="font-bold" x-text="reportDate"></div>
-                                    <div class="text-[10px] text-[var(--hc-text-muted)]" x-text="'Lead: ' + ipdLead"></div>
+                                    <div class="text-[10px] text-[var(--hc-text-muted)]" x-text="shift + ' • Lead: ' + ipdLead"></div>
                                 </div>
                             </div>
                         </div>
 
                         <div class="p-4 border-b border-[var(--hc-border)] space-y-3">
                             <div class="flex items-center justify-between">
-                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION A: [A + B - C - E = F] (6:00 AM HANDOVER)</span>
+                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION A: [A + B - C - E = F] (7:30 AM HANDOVER)</span>
                                 <span class="font-mono text-xs font-bold text-[var(--color-primary)]" x-text="'BOR: ' + bedOccupancyRate + '%'"></span>
                             </div>
 
@@ -1580,7 +1663,7 @@ function inpatientReportForm() {
                                     <span class="font-bold text-sm text-[var(--hc-danger)]" x-text="deathsE"></span>
                                 </div>
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] border-2 border-[var(--color-primary)] text-center">
-                                    <span class="text-[10px] text-[var(--color-primary)] font-bold block uppercase">6:00 AM Census [=F]</span>
+                                    <span class="text-[10px] text-[var(--color-primary)] font-bold block uppercase">7:30 AM Census [=F]</span>
                                     <span class="font-black text-sm text-[var(--color-primary)]" x-text="currentCensusF"></span>
                                 </div>
                             </div>
@@ -1603,6 +1686,27 @@ function inpatientReportForm() {
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] flex justify-between"><span>Gynecology Operation:</span><strong class="font-mono" x-text="gynecologyOperation"></strong></div>
                             </div>
 
+                            <!-- Preview Section D: IPD NIL / Out-of-Stock Items -->
+                            <div class="mt-3 p-3 rounded-xl border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <span class="font-bold uppercase tracking-wider text-[11px] text-[var(--hc-text)]">SECTION D: IPD NIL / OUT-OF-STOCK ITEMS</span>
+                                    <span class="font-mono font-bold text-[11px] text-[var(--color-primary)]" x-text="nilItems.length + ' item(s)'"></span>
+                                </div>
+                                <template x-if="nilItems.length > 0">
+                                    <div class="space-y-1">
+                                        <template x-for="(nRow, nIdx) in nilItems" :key="'prev-nil-'+nIdx">
+                                            <div class="flex items-center justify-between px-2.5 py-1.5 rounded bg-[var(--hc-surface)] border border-[var(--hc-border)] text-[11px]">
+                                                <span class="font-semibold text-[var(--hc-text)]" x-text="(nIdx + 1) + '. ' + nRow.item"></span>
+                                                <span class="font-mono font-bold text-[var(--hc-text)]" x-text="nRow.qty + ' ' + nRow.unit"></span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </template>
+                                <template x-if="nilItems.length === 0">
+                                    <div class="text-[11px] text-[var(--hc-text-muted)] italic">Zero NIL items reported for this shift.</div>
+                                </template>
+                            </div>
+
                             <!-- Audit Source & Cross-Check Required Sign-Off inside Preview -->
                             <div class="mt-3 p-3 rounded-xl border"
                                  :class="allAuditChecksConfirmed ? 'border-emerald-400/50 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-rose-400 bg-rose-50/70 dark:bg-rose-950/30'">
@@ -1619,7 +1723,7 @@ function inpatientReportForm() {
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                                     <label class="flex items-center gap-2 cursor-pointer">
                                         <input type="checkbox" x-model="auditChecks.previousHandoverVerified" @change="if(allAuditChecksConfirmed) auditCheckError = ''; performAutosave()" class="h-3.5 w-3.5 rounded text-emerald-600">
-                                        <span>[A] Verified from yesterday's 6:00 AM handover register</span>
+                                        <span>[A] Verified from yesterday's 7:30 AM handover register</span>
                                     </label>
                                     <label class="flex items-center gap-2 cursor-pointer">
                                         <input type="checkbox" x-model="auditChecks.admissionsSlipsCrosschecked" @change="if(allAuditChecksConfirmed) auditCheckError = ''; performAutosave()" class="h-3.5 w-3.5 rounded text-emerald-600">

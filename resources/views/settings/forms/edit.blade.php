@@ -91,6 +91,16 @@
                         <span class="font-bold text-slate-800 dark:text-slate-200">Active Department</span>
                     </label>
                 </div>
+
+                <div class="flex items-end pb-1">
+                    <label class="inline-flex items-center gap-2.5 cursor-pointer select-none px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 w-full"
+                           title="Off by default — enable to show the optional Mode B Guided Form switcher on this department's form">
+                        <input type="hidden" name="enable_mode_b" value="0">
+                        <input type="checkbox" name="enable_mode_b" value="1" {{ old('enable_mode_b', $department->isGuidedModeEnabled()) ? 'checked' : '' }}
+                               class="w-4 h-4 rounded text-brand-primary cursor-pointer">
+                        <span class="font-bold text-slate-800 dark:text-slate-200">Mode B: Guided Form</span>
+                    </label>
+                </div>
             </div>
         </div>
 

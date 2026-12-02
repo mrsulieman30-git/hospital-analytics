@@ -47,6 +47,7 @@ class HospitalSettingsController extends Controller
             'submission_deadline' => ['required', 'string', 'regex:/^\d{2}:\d{2}$/'],
             'active_beds_capacity' => ['required', 'integer', 'min:1', 'max:10000'],
             'logo' => ['nullable', 'image', 'max:2048'],
+            'enable_mode_b' => ['nullable', 'array'],
         ]);
 
         $oldData = $hospital->toArray();
@@ -60,9 +61,18 @@ class HospitalSettingsController extends Controller
         $extraMetadata['active_beds_capacity'] = (int) $validated['active_beds_capacity'];
         $validated['extra_metadata'] = $extraMetadata;
 
-        unset($validated['logo'], $validated['active_beds_capacity']);
+        $modeBInput = $request->input('enable_mode_b');
+        unset($validated['logo'], $validated['active_beds_capacity'], $validated['enable_mode_b']);
 
         $hospital->update($validated);
+
+        if (is_array($modeBInput)) {
+            foreach (DepartmentForm::all() as $dept) {
+                $fieldSettings = is_array($dept->field_settings) ? $dept->field_settings : [];
+                $fieldSettings['enable_mode_b'] = filter_var($modeBInput[$dept->slug] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $dept->update(['field_settings' => $fieldSettings]);
+            }
+        }
 
         AuditLoggerService::log(
             'UPDATE',

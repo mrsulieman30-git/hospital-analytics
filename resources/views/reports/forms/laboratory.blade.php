@@ -99,6 +99,8 @@
     if (! in_array($shift, $labAllowedShifts, true)) {
         $labAllowedShifts[] = $shift;
     }
+    $labShiftOptions = array_combine($labAllowedShifts, $labAllowedShifts);
+    $enableModeB = $departmentForm?->isGuidedModeEnabled() ?? false;
 @endphp
 
 <script>
@@ -110,9 +112,11 @@ function laboratoryReportForm() {
 
         setSection(sec) {
             this.activeSection = sec;
+            @if($enableModeB)
             if (sec !== 'daily-report' && this.viewMode === 'paper') {
                 this.viewMode = 'guided';
             }
+            @endif
             const url = new URL(window.location.href);
             url.searchParams.set('section', sec);
             window.history.replaceState({}, '', url.toString());
@@ -1575,226 +1579,75 @@ function laboratoryReportForm() {
     @endif
 
     {{-- ═══════════════════════════════════════════════════════════
-         UNIFIED SECONDARY CONTROL HEADER & SECTION NAVIGATION
+         MINIMALIST DEPARTMENT CONTROL HEADER & MODULE TABS
          ═══════════════════════════════════════════════════════════ --}}
-    <div class="no-print hc-card p-3 lg:p-4 space-y-3 shadow-xs">
+    <x-reports.minimal-top-bar
+        department-slug="laboratory"
+        form-code="ANL-LAB-04"
+        icon="flask-conical"
+        accent-class="bg-[var(--hc-purple)]"
+        title="Clinical Laboratory"
+        :lead-name="$displayLeadStaff"
+        :mode="$mode"
+        :enable-mode-b="$enableModeB"
+        :shift-options="$labShiftOptions"
+        :auto-shift="$autoShift ?? null"
+        :report="$report ?? null">
+        <x-slot:metrics>
+            <span class="font-mono font-semibold text-[var(--hc-text)]" x-text="totalLabTests + ' Tests (' + testsPerPatientRatio + 'x)'"></span>
+            <span>&middot;</span>
+            <span class="font-mono" x-text="incompleteTests.length + ' Incomplete'"></span>
+            <span>&middot;</span>
+            <a href="{{ route('lab.qc.index') }}" class="font-semibold text-purple-600 dark:text-purple-400 hover:underline">QC Portal</a>
+            <span>&middot;</span>
+            <a href="{{ route('lab.search.index') }}" class="font-semibold text-[var(--color-primary)] hover:underline">Search</a>
+        </x-slot:metrics>
 
-        {{-- Row 1: Department Identification, Autosave & Primary Actions --}}
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <div class="w-8 h-8 rounded-lg bg-[var(--hc-purple)] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-                    <i data-lucide="flask-conical" class="w-4 h-4"></i>
-                </div>
-                <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                    <span class="hc-badge hc-badge-purple font-mono font-bold text-xs shrink-0">ANL-LAB-04</span>
-                    <h1 class="text-sm lg:text-base font-bold text-[var(--hc-text)] tracking-tight">
-                        Laboratory Operations &amp; Daily Diagnostics
-                    </h1>
-                    @if($mode === 'edit')
-                        <span class="hc-badge hc-badge-brand text-[10px] inline-flex items-center gap-1 font-semibold">
-                            <i data-lucide="database" class="w-2.5 h-2.5"></i> Loaded Saved Day
-                        </span>
-                    @endif
-                </div>
-            </div>
-
-            {{-- Right: Autosave Indicator, Mode Switcher & Actions --}}
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <!-- Autosave Status Badge -->
-                <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-xs"
-                     title="Autosave is always on and syncs directly to the database">
-                    <template x-if="autosaveStatus === 'saving'">
-                        <span class="flex items-center gap-1 text-[var(--hc-warning)] font-mono text-[11px]">
-                            <i data-lucide="loader-2" class="w-3 h-3 animate-spin"></i>
-                            <span>Saving...</span>
-                        </span>
-                    </template>
-                    <template x-if="autosaveStatus === 'saved'">
-                        <span class="flex items-center gap-1 text-[var(--hc-success)] font-semibold text-[11px]">
-                            <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
-                            <span x-text="'Autosaved ' + (lastAutosavedAt || '')"></span>
-                        </span>
-                    </template>
-                    <template x-if="autosaveStatus === 'local'">
-                        <span class="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium text-[11px]">
-                            <i data-lucide="hard-drive" class="w-3 h-3"></i>
-                            <span>Local Draft</span>
-                        </span>
-                    </template>
-                    <template x-if="autosaveStatus === 'idle'">
-                        <span class="flex items-center gap-1 text-[var(--hc-text-muted)] text-[11px]">
-                            <i data-lucide="shield-check" class="w-3 h-3 text-[var(--hc-success)]"></i>
-                            <span class="hidden sm:inline">Autosave: Always On</span>
-                        </span>
-                    </template>
-                </div>
-
-                <!-- Mode Switcher -->
-                <div class="flex items-center bg-[var(--hc-surface-alt)] p-0.5 rounded border border-[var(--hc-border)] text-xs font-bold">
-                    <button type="button" @click="viewMode = 'paper'"
-                            :style="viewMode === 'paper' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted);'"
-                            class="px-2.5 py-0.5 rounded transition flex items-center gap-1 text-[11px]">
-                        <i data-lucide="file-text" class="w-3 h-3"></i>
-                        <span>Mode A: Paper-Replica</span>
-                    </button>
-                    <button type="button" @click="viewMode = 'guided'"
-                            :style="viewMode === 'guided' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted);'"
-                            class="px-2.5 py-0.5 rounded transition flex items-center gap-1 text-[11px]">
-                        <i data-lucide="layout-list" class="w-3 h-3"></i>
-                        <span>Mode B: Guided Form</span>
-                    </button>
-                </div>
-
-                <!-- Clear Unambiguous Actions: Preview (No Save) | Save Draft (Stay) | Submit Official -->
-                <div class="flex items-center gap-1.5">
-                    @include('reports.forms.partials.shift-readiness', ['departmentSlug' => 'laboratory'])
-                    <button type="button" @click="openA4Preview = true" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Preview A4 report layout without saving">
-                        <i data-lucide="eye" class="w-3.5 h-3.5"></i>
-                        <span>Preview</span>
-                    </button>
-                    <button type="button" @click="saveDraft()" class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold" title="Save draft to server now and stay on this page">
-                        <i data-lucide="save" class="w-3.5 h-3.5"></i>
-                        <span class="hidden sm:inline">Save Draft</span>
-                    </button>
-                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
-                            class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold"
-                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
-                            :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'">
-                        <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
-                        <span x-text="alreadySubmitted ? 'Already Submitted' : 'Submit Report'">Submit Report</span>
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <template x-if="serverSaveToast">
-            <div class="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-between">
-                <span x-text="serverSaveToast"></span>
-                <button type="button" @click="serverSaveToast = ''" class="font-bold">&times;</button>
-            </div>
-        </template>
-
-        {{-- Row 2: Operational Parameters (Date Navigator, Shift, Lead Staff) & Metric Badges --}}
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-2 border-t border-[var(--hc-border)] text-xs">
-            {{-- Left: Interactive Calendar Controls + Shift + Lead Staff --}}
-            <div class="flex flex-wrap items-center gap-2">
-                <div class="inline-flex items-center rounded-md border border-[var(--hc-border)] bg-[var(--hc-surface-alt)] p-0.5">
-                    <button type="button" @click="prevDay()" class="btn-ghost btn-xs px-1.5 py-1 text-[var(--hc-text-muted)] hover:text-[var(--hc-text)]" title="Previous Day">
-                        <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
-                    </button>
-                    <div class="flex items-center px-1.5 gap-1 border-x border-[var(--hc-border)]">
-                        <i data-lucide="calendar" class="w-3 h-3 text-[var(--hc-text-muted)]"></i>
-                        <input type="date" :value="reportDate" @change="navigateToDate($event.target.value)"
-                               class="bg-transparent border-none text-xs font-bold font-mono text-[var(--hc-text)] outline-none cursor-pointer p-0 h-auto">
-                    </div>
-                    <button type="button" @click="nextDay()" class="btn-ghost btn-xs px-1.5 py-1 text-[var(--hc-text-muted)] hover:text-[var(--hc-text)]" title="Next Day">
-                        <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
-                    </button>
-                    <button type="button" @click="goToToday()" class="px-2 py-0.5 text-[11px] font-bold rounded transition ml-0.5"
-                            :style="reportDate === '{{ \Carbon\Carbon::today()->toDateString() }}' ? 'background: var(--color-primary); color: white;' : 'color: var(--hc-text-muted);'">
-                        Today
-                    </button>
-                </div>
-
-                <div class="flex items-center gap-1">
-                    <span class="text-[var(--hc-text-muted)] text-[11px] font-semibold hidden lg:inline">Shift:</span>
-                    <select x-model="shift" @change="changeShift($event.target.value)" class="hc-input hc-select text-xs font-medium py-1 px-2 w-44 lg:w-48">
-                        @foreach($labAllowedShifts as $allowedShift)
-                            <option value="{{ $allowedShift }}">{{ $allowedShift }}</option>
-                        @endforeach
-                    </select>
-                    @if(isset($autoShift))
-                        <span class="hc-badge hc-badge-info text-[10px] py-0.5 hidden xl:inline-flex" title="Auto-determined shift based on current hospital time">
-                            Auto: {{ $autoShift }}
-                        </span>
-                    @endif
-                </div>
-
-                <div class="flex items-center gap-1.5">
-                    <span class="text-[var(--hc-text-muted)] text-[11px] font-semibold hidden lg:inline">Lab Lead:</span>
-                    <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100">
-                        <i data-lucide="user-check" class="w-3.5 h-3.5 text-emerald-500"></i>
-                        <span>{{ $displayLeadStaff }}</span>
-                        <span class="text-[10px] text-slate-400 font-mono font-normal">(Automated)</span>
-                    </div>
-                </div>
-            </div>
-
-            {{-- Right: Live Metric Badges --}}
-            <div class="flex flex-wrap items-center gap-1.5">
-                <div class="hc-badge hc-badge-purple text-xs py-0.5" title="Total diagnostic tests">
-                    <i data-lucide="activity" class="w-3 h-3"></i>
-                    <span x-text="totalLabTests + ' Tests (' + testsPerPatientRatio + 'x/pt)'"></span>
-                </div>
-                <div class="hc-badge hc-badge-warning text-xs py-0.5" title="Incomplete tests requiring action">
-                    <span class="status-dot status-dot-warning"></span>
-                    <span x-text="incompleteTests.length + ' Incomplete'"></span>
-                </div>
-                <div class="hc-badge hc-badge-brand text-xs py-0.5" title="Supplies received today">
-                    <span class="status-dot status-dot-brand"></span>
-                    <span x-text="receivedSupplies.length + ' Supplies'"></span>
-                </div>
-                <a href="{{ route('lab.qc.index') }}" class="hc-badge hc-badge-purple text-xs py-0.5 hover:opacity-85 transition" title="Open Separate Standalone QC Report">
-                    <i data-lucide="flask-conical" class="w-3 h-3"></i>
-                    <span>Standalone QC Portal &rarr;</span>
-                </a>
-                <a href="{{ route('lab.search.index') }}" class="hc-badge hc-badge-info text-xs py-0.5 hover:opacity-85 transition" title="Search Lab Operations, QC Std Readings & Inventory">
-                    <i data-lucide="search" class="w-3 h-3"></i>
-                    <span>Lab Search Console &rarr;</span>
-                </a>
-            </div>
-        </div>
-
-        {{-- Row 3: Integrated Department Section Navigation Tabs --}}
-        <div class="flex items-center gap-1.5 pt-2 border-t border-[var(--hc-border)] overflow-x-auto">
+        <x-slot:tabs>
             <button type="button" @click="setSection('daily-report')"
-                    class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
+                    class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer"
                     :style="activeSection === 'daily-report' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted); background: var(--hc-surface-alt);'">
                 <i data-lucide="bar-chart-2" class="w-3.5 h-3.5"></i>
                 <span x-text="$store.app.t('daily_report', 'Daily Report')">Daily Report</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded"
-                      :style="activeSection === 'daily-report' ? 'background: rgba(255,255,255,0.25); color: #FFFFFF;' : 'background: var(--hc-surface); color: var(--hc-text-muted);'"
-                      x-text="totalLabTests + ' tests'"></span>
+                <span class="text-[10px] font-mono opacity-80" x-text="'(' + totalLabTests + ')'"></span>
             </button>
 
             <button type="button" @click="setSection('operations')"
-                    class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
+                    class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer"
                     :style="activeSection === 'operations' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted); background: var(--hc-surface-alt);'">
                 <i data-lucide="clipboard-list" class="w-3.5 h-3.5"></i>
-                <span x-text="$store.app.t('lab_operations', 'Lab Operations & Handover')">Lab Operations</span>
-                <span x-show="incompleteTests.length > 0" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500 font-bold"
-                      x-text="incompleteTests.length + ' pending'"></span>
+                <span x-text="$store.app.t('lab_operations', 'Lab Operations')">Lab Operations</span>
+                <span x-show="incompleteTests.length > 0" class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 font-bold"
+                      x-text="incompleteTests.length"></span>
             </button>
 
             <a href="{{ route('lab.qc.index') }}"
-               class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
+               class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer"
                style="color: var(--hc-text-muted); background: var(--hc-surface-alt);"
                title="Open Separate Standalone QC Report">
                 <i data-lucide="flask-conical" class="w-3.5 h-3.5 text-purple-500"></i>
-                <span x-text="$store.app.t('quality_control', 'Quality Control (Separate)')">Quality Control (Separate)</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-600 dark:text-purple-300 font-bold">ANL-QC-01 &rarr;</span>
+                <span x-text="$store.app.t('quality_control', 'Quality Control (Separate)')">Quality Control</span>
+                <span class="text-[10px] font-mono text-purple-600 dark:text-purple-300 font-bold">ANL-QC-01 &rarr;</span>
             </a>
 
             <button type="button" @click="setSection('inventory')"
-                    class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
+                    class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer"
                     :style="activeSection === 'inventory' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted); background: var(--hc-surface-alt);'">
                 <i data-lucide="package" class="w-3.5 h-3.5"></i>
-                <span x-text="$store.app.t('inventory_supplies', 'Inventory & Supplies Receipt')">Inventory & Supplies</span>
-                <span x-show="receivedSupplies.length > 0" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 font-bold"
-                      x-text="receivedSupplies.length + ' received'"></span>
+                <span x-text="$store.app.t('inventory_supplies', 'Inventory & Supplies Receipt')">Inventory &amp; Supplies</span>
+                <span x-show="receivedSupplies.length > 0" class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-600 font-bold"
+                      x-text="receivedSupplies.length"></span>
             </button>
 
             <a href="{{ route('lab.search.index') }}"
-               class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
+               class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition whitespace-nowrap cursor-pointer"
                style="color: var(--hc-text-muted); background: var(--hc-surface-alt);"
                title="Open Laboratory Close-Match Search Console">
                 <i data-lucide="search" class="w-3.5 h-3.5 text-blue-500"></i>
                 <span>Search Console</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-300 font-bold">QC Std</span>
             </a>
-        </div>
-
-    </div>
+        </x-slot:tabs>
+    </x-reports.minimal-top-bar>
 
     {{-- ═══════════════════════════════════════════════════════════
          HIDDEN MASTER FORM (Serializes all 4 sections together)
@@ -1929,9 +1782,9 @@ function laboratoryReportForm() {
     {{-- ═══════════════════════════════════════════════════════════
          SINGLE-SOURCE LAB WORKSPACE (Mode A Paper & Mode B Guided share 1 DOM)
          ═══════════════════════════════════════════════════════════ --}}
-    <div :class="viewMode === 'paper' ? 'paper-container' : 'space-y-6'">
+    <div :class="(viewMode === 'paper' && activeSection === 'daily-report') ? 'paper-container' : 'space-y-6'">
         <!-- Mobile Pan Guidance Notice (Mode A) -->
-        <div x-show="viewMode === 'paper'"
+        <div x-show="viewMode === 'paper' && activeSection === 'daily-report'"
              class="sm:hidden flex items-center justify-between px-3.5 py-2 mb-3 rounded-md bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-[11px] text-[var(--hc-text-muted)] font-medium">
             <span class="flex items-center gap-1.5">
                 <i data-lucide="move-horizontal" class="w-3.5 h-3.5"></i>
@@ -1940,6 +1793,7 @@ function laboratoryReportForm() {
             <span class="font-mono text-[10px] font-bold uppercase bg-[var(--color-primary)] text-white px-1.5 py-0.5 rounded">A4 Sheet</span>
         </div>
 
+        @if($enableModeB)
         <!-- Mode B Guided Banner -->
         <div x-show="viewMode === 'guided'" x-cloak
              class="hc-card bg-[var(--hc-surface)] border border-[var(--hc-border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -1975,10 +1829,11 @@ function laboratoryReportForm() {
                 </button>
             </div>
         </div>
+        @endif
 
-        <div :class="viewMode === 'paper' ? 'paper-sheet' : 'space-y-6'">
+        <div :class="(viewMode === 'paper' && activeSection === 'daily-report') ? 'paper-sheet' : 'space-y-6'">
             {{-- Official Hospital Letterhead Header (Mode A) --}}
-            <div x-show="viewMode === 'paper'">
+            <div x-show="viewMode === 'paper' && activeSection === 'daily-report'">
                 <div class="paper-header">
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-3">
@@ -2044,7 +1899,7 @@ function laboratoryReportForm() {
             </div>
 
             {{-- Dedicated Single-Instance Section Workspaces --}}
-            <div :class="viewMode === 'paper' ? 'p-6 space-y-6' : 'space-y-6'">
+            <div :class="(viewMode === 'paper' && activeSection === 'daily-report') ? 'p-6 space-y-6' : 'space-y-6'">
                 {{-- Section 1: Daily Diagnostic Report --}}
                 <div x-show="activeSection === 'daily-report'"
                      x-cloak
@@ -2083,7 +1938,7 @@ function laboratoryReportForm() {
             </div>
 
             {{-- Signature Verification Footer (Mode A) --}}
-            <div x-show="viewMode === 'paper'"
+            <div x-show="viewMode === 'paper' && activeSection === 'daily-report'"
                  class="px-6 py-4 bg-[var(--hc-surface-alt)] border-t border-[var(--hc-border)] flex flex-col sm:flex-row items-center justify-between text-xs text-[var(--hc-text-muted)] gap-3">
                 <div class="flex items-center gap-2">
                     <i data-lucide="shield-check" class="w-4 h-4 text-[var(--hc-success)]"></i>

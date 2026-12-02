@@ -142,6 +142,43 @@
             </div>
         </div>
 
+        <!-- Per-Department Optional Form Modes (Mode B: Guided Form) -->
+        @if(isset($departments) && $departments->isNotEmpty())
+        <div class="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div class="border-b border-slate-100 dark:border-slate-800 pb-2">
+                <h3 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                    Department Entry Modes (Mode B: Guided Form)
+                </h3>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    Mode B (Guided Form) is turned off by default so staff see only the clean Paper-Replica sheet. Enable it selectively per department below if needed.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                @foreach($departments as $dept)
+                    @php
+                        $modeBEnabled = $dept->isGuidedModeEnabled();
+                    @endphp
+                    <label class="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer hover:border-brand-primary/50 transition">
+                        <div class="min-w-0">
+                            <div class="font-bold text-slate-900 dark:text-white truncate">{{ $dept->name_en }}</div>
+                            <div class="text-[10px] font-mono text-slate-400">{{ $dept->form_code }} &bull; Mode A Always Active</div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <input type="hidden" name="enable_mode_b[{{ $dept->slug }}]" value="0">
+                            <input type="checkbox" name="enable_mode_b[{{ $dept->slug }}]" value="1"
+                                   {{ old("enable_mode_b.{$dept->slug}", $modeBEnabled) ? 'checked' : '' }}
+                                   class="w-4 h-4 rounded text-brand-primary cursor-pointer">
+                            <span class="text-[11px] font-bold {{ $modeBEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500' }}">
+                                Mode B
+                            </span>
+                        </div>
+                    </label>
+                @endforeach
+            </div>
+        </div>
+        @endif
+
         <div class="pt-4 flex justify-end">
             <button type="submit" 
                     class="px-5 py-2.5 rounded-xl font-bold text-xs bg-brand-primary text-white shadow-md hover:opacity-90 transition cursor-pointer">

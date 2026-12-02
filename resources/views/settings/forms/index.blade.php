@@ -43,6 +43,12 @@
                             <strong>Shifts:</strong> 
                             <span class="font-mono">{{ implode(', ', $dept->allowed_shifts ?? []) }}</span>
                         </div>
+                        <div>
+                            <strong>Entry Mode:</strong>
+                            <span class="font-mono {{ $dept->isGuidedModeEnabled() ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-500' }}">
+                                {{ $dept->isGuidedModeEnabled() ? 'Mode A + Mode B (Guided Enabled)' : 'Mode A Only (Paper-Replica)' }}
+                            </span>
+                        </div>
                         @if(!empty($dept->dropdown_options))
                             <div>
                                 <strong>Configured Lists:</strong> 

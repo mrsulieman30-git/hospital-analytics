@@ -174,6 +174,18 @@ export const corePhrases = {
     'Light Mode': 'Habka Iftiinka',
     'Dark Mode': 'Habka Madowga',
     'The provided credentials do not match our records.': 'Xogta gelitaanka ee aad bixisay kuma jirto diiwaankeenna.',
+
+    // Minimalist Department Bar & Settings
+    'Pharmacy & Prescriptions': 'Farmashiyaha & Warqadaha Daawada',
+    'Clinical Laboratory': 'Shaybaarka Caafimaadka',
+    'Emergency Room (E.R)': 'Qaybta Gurmadka (E.R)',
+    'Inpatient (IPD) & OT': 'Bukaanka Jiifka (IPD) & Qalliinka',
+    'Reception & OPD': 'Qaabilaadda & Bukaanka Socda (OPD)',
+    'Saved Draft': 'Qabyo La Keydiyay',
+    'Submitted': 'La Gudbiyay',
+    'Department Entry Modes (Mode B: Guided Form)': 'Hababka Gelinta Xogta Qaybaha (Habka B)',
+    'Mode A Only (Paper-Replica)': 'Habka A Kaliya (Warqadda Rasmiga ah)',
+    'Mode A + Mode B (Guided Enabled)': 'Habka A + Habka B (La Furay)',
 };
 
 export const corePatterns = [

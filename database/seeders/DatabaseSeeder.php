@@ -79,6 +79,7 @@ class DatabaseSeeder extends Seeder
                 'form_code' => 'ANL-PHM-01',
                 'cadence' => 'shift_based',
                 'allowed_shifts' => ['Morning', 'Afternoon', 'Night', 'Full Day'],
+                'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'doctors' => ReceptionCatalogService::DEFAULT_DOCTORS,
                     'external_sources' => ['Walk-In Local', 'Banadir Partner Clinic', 'Madina Referral', 'Private Clinic', 'Emergency Prescription'],
@@ -96,6 +97,7 @@ class DatabaseSeeder extends Seeder
                 'form_code' => 'ANL-LAB-04',
                 'cadence' => '24_hour_daily',
                 'allowed_shifts' => ['24-Hour Daily Summary'],
+                'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'analyzers' => [
                         'Mindray BA 88A',
@@ -217,7 +219,8 @@ class DatabaseSeeder extends Seeder
                 'name_so' => 'Qaybta Gurmadka Degdegga ah (E.R)',
                 'form_code' => 'ANL-ERD-02',
                 'cadence' => 'shift_based',
-                'allowed_shifts' => ['Morning', 'Afternoon', 'Night', '24-Hour Daily Summary'],
+                'allowed_shifts' => ['Shift A', 'Shift B', '24-Hour Daily Summary'],
+                'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'disposition_wards' => ['Male IPD Ward', 'Female IPD Ward', 'Pediatric Ward', 'Maternity Ward', 'ICU / High Dependency', 'Home Discharge', 'Referred to Banadir Hospital', 'Left Against Medical Advice (LAMA)'],
                     'procedure_types' => ['Circumcision', 'Orthopedic / Cast / Splinting', 'Minor Surgery / Suturing', 'Wound Dressing & Debridement', 'Nebulization / O2 Therapy', 'IV Fluids / Injections', 'ECG / Resuscitation', 'Foley Catheterization', 'Nasogastric Tube (NGT) Insertion', 'Other'],
@@ -232,7 +235,8 @@ class DatabaseSeeder extends Seeder
                 'name_so' => 'Qaybta Bukaanka Jiifka (IPD)',
                 'form_code' => 'ANL-IPD-03',
                 'cadence' => '24_hour_daily',
-                'allowed_shifts' => ['24-Hour Daily Summary'],
+                'allowed_shifts' => ['24-Hour Daily Summary', 'Shift A', 'Shift B'],
+                'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'rooms' => ['Room 101', 'Room 102', 'Room 103', 'Room 104', 'Room 105', 'Room 201', 'Room 202', 'Room 203', 'Maternity 01', 'Maternity 02', 'ICU Bed 1', 'ICU Bed 2', 'Pediatric Bed 1', 'Pediatric Bed 2'],
                     'specialties' => ['Ophthalmology', 'Gynecological', 'Orthopedic', 'General Surgery', 'Pediatric Medical', 'Internal Medicine', 'Neonatal Care'],
@@ -247,6 +251,7 @@ class DatabaseSeeder extends Seeder
                 'form_code' => 'ANL-REC-05',
                 'cadence' => 'shift_based',
                 'allowed_shifts' => ['Morning', 'Afternoon', 'Night', 'Full Day'],
+                'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'doctors' => ReceptionCatalogService::DEFAULT_DOCTORS,
                     'outside_categories' => ReceptionCatalogService::DEFAULT_OUTSIDE_CATEGORIES,

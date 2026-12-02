@@ -30,4 +30,12 @@ class DepartmentForm extends Model
     {
         return self::where('slug', $slug)->first();
     }
+
+    /**
+     * Mode B (Guided Form) is disabled by default unless explicitly enabled in Admin settings.
+     */
+    public function isGuidedModeEnabled(): bool
+    {
+        return filter_var($this->field_settings['enable_mode_b'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    }
 }

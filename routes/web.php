@@ -38,6 +38,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/laboratory/parse-lms', [DepartmentReportController::class, 'parseLmsReport'])->name('lab.parse-lms');
         Route::get('/laboratory/reception-outside-sync', [DepartmentReportController::class, 'receptionOutsideLabSync'])->name('lab.reception-outside-sync');
         Route::get('/inpatient/cross-dept-sync', [DepartmentReportController::class, 'inpatientCrossDeptSync'])->name('ipd.cross-dept-sync');
+        Route::post('/inpatient/dropdown-options', [DepartmentReportController::class, 'addInpatientDropdownOption'])->name('ipd.dropdown-options');
         Route::get('/daily-pack/download', [DepartmentReportController::class, 'downloadDailyPack'])->name('daily-pack');
         Route::post('/laboratory/dropdown-options', [DepartmentReportController::class, 'addLabDropdownOption'])->name('lab.dropdown-options');
         Route::post('/pharmacy/dropdown-options', [DepartmentReportController::class, 'addPharmacyDropdownOption'])->name('pharmacy.dropdown-options');

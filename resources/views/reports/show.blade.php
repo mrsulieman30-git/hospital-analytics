@@ -13,7 +13,7 @@
                 <span class="text-xs font-mono font-bold text-slate-500 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
                     {{ $report->form_code }}
                 </span>
-                <span class="text-xs text-slate-400 font-medium">Shift: <strong class="text-slate-700 dark:text-slate-300 capitalize">{{ $report->shift }}</strong></span>
+                <span class="text-xs text-slate-400 font-medium">Shift: <strong class="text-slate-700 dark:text-slate-300">{{ \App\Models\DailyReport::getShiftLabel($report->shift, $report->department) }}</strong></span>
             </div>
 
             <h1 class="text-xl lg:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-2 flex items-center gap-2">
@@ -564,11 +564,11 @@
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                         <tr>
                             <td class="p-3 font-mono font-bold text-slate-400">[A]</td>
-                            <td class="p-3 font-bold text-slate-900 dark:text-white">Previous Admissions (6:00 AM Shift Handover)</td>
+                            <td class="p-3 font-bold text-slate-900 dark:text-white">Previous Admissions (7:30 AM Shift Handover)</td>
                             <td class="p-3 text-center font-mono font-bold text-base text-slate-900 dark:text-white">{{ $secCensus['previous_admissions_a'] ?? 0 }}</td>
                             <td class="p-3">
                                 @if($chkPrevHandover)
-                                    <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold">&#10003; Confirmed: Verified from yesterday's 6:00 AM handover register</span>
+                                    <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold">&#10003; Confirmed: Verified from yesterday's 7:30 AM handover register</span>
                                 @else
                                     <span class="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">&#10007; Not Confirmed by Staff</span>
                                 @endif
@@ -625,7 +625,7 @@
                         @endphp
                         <tr class="bg-cyan-50 dark:bg-cyan-950/40 font-bold border-t-2 border-cyan-500">
                             <td class="p-3 font-mono text-cyan-800 dark:text-cyan-200">[=F]</td>
-                            <td class="p-3 text-cyan-900 dark:text-cyan-100 uppercase tracking-wider">Current Admissions (6:00 AM Shift Handover)</td>
+                            <td class="p-3 text-cyan-900 dark:text-cyan-100 uppercase tracking-wider">Current Admissions (7:30 AM Shift Handover)</td>
                             <td class="p-3 text-center font-mono text-xl text-cyan-800 dark:text-cyan-200">{{ $secCensus['current_admissions_f'] ?? 0 }}</td>
                             <td class="p-3 text-cyan-700 dark:text-cyan-300">BOR: {{ round((($secCensus['current_admissions_f'] ?? 0) / $reportActiveBeds) * 100, 1) }}% on {{ $reportActiveBeds }} Active Beds</td>
                         </tr>
@@ -695,6 +695,51 @@
                     <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ $nicuCount }}</div>
                 </div>
             </div>
+        </div>
+
+        <!-- Section D: IPD NIL / Out-of-Stock Items -->
+        @php
+            $ipdNilItems = array_values(array_filter(
+                is_array($report->form_data['section_d_nil_items']['items'] ?? null) ? $report->form_data['section_d_nil_items']['items'] : [],
+                fn ($row): bool => is_array($row) && trim((string) ($row['item'] ?? ($row['item_name'] ?? ''))) !== ''
+            ));
+        @endphp
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <h3 class="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                    Section D — IPD NIL / Out-of-Stock Items Register
+                </h3>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold {{ ! empty($ipdNilItems) ? 'bg-rose-500/10 text-rose-600 border border-rose-500/20' : 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20' }}">
+                    {{ count($ipdNilItems) }} Item(s) Reported
+                </span>
+            </div>
+
+            @if(! empty($ipdNilItems))
+                <div class="overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-bold uppercase text-[11px]">
+                            <tr>
+                                <th class="p-2.5 w-12">#</th>
+                                <th class="p-2.5">Item Description</th>
+                                <th class="p-2.5">Unit</th>
+                                <th class="p-2.5 text-center">Qty Needed</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
+                            @foreach($ipdNilItems as $nIdx => $nilRow)
+                                <tr>
+                                    <td class="p-2.5 font-mono text-slate-400">{{ $nIdx + 1 }}</td>
+                                    <td class="p-2.5 font-bold text-slate-900 dark:text-white">{{ $nilRow['item'] ?? ($nilRow['item_name'] ?? '') }}</td>
+                                    <td class="p-2.5 font-mono text-slate-600 dark:text-slate-300">{{ $nilRow['unit'] ?? 'Pcs' }}</td>
+                                    <td class="p-2.5 text-center font-mono font-bold text-rose-600">{{ (int) ($nilRow['qty'] ?? ($nilRow['quantity'] ?? 0)) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @else
+                <p class="text-xs text-slate-500 italic">Zero NIL / stock-out items reported for this IPD shift.</p>
+            @endif
         </div>
 
         <!-- Section B: Inpatient Admission Flow & Ward Distribution -->

@@ -87,6 +87,7 @@ class FormBuilderController extends Controller
             'name_so' => ['sometimes', 'nullable', 'string', 'max:255'],
             'form_code' => ['sometimes', 'required', 'string', 'max:50'],
             'is_active' => ['sometimes', 'boolean'],
+            'enable_mode_b' => ['nullable', 'boolean'],
             'active_beds_capacity' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'cadence' => ['required', 'in:shift_based,24_hour_daily'],
             'allowed_shifts' => ['nullable', 'array'],
@@ -151,6 +152,11 @@ class FormBuilderController extends Controller
             }
         }
 
+        $fieldSettings = is_array($department->field_settings) ? $department->field_settings : [];
+        if ($request->has('enable_mode_b')) {
+            $fieldSettings['enable_mode_b'] = $request->boolean('enable_mode_b');
+        }
+
         $department->update([
             'name_en' => $validated['name_en'] ?? $department->name_en,
             'name_so' => array_key_exists('name_so', $validated) ? $validated['name_so'] : $department->name_so,
@@ -159,6 +165,7 @@ class FormBuilderController extends Controller
             'cadence' => $validated['cadence'],
             'allowed_shifts' => $validated['allowed_shifts'] ?? $department->allowed_shifts,
             'dropdown_options' => $processedOptions,
+            'field_settings' => $fieldSettings,
         ]);
 
         if ($department->slug === 'inpatient' && ! empty($validated['active_beds_capacity'])) {
