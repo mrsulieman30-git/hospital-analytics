@@ -348,25 +348,28 @@ function pharmacyReportForm() {
     },
     removeStockout(idx) {
         this.outOfStockDrugs.splice(idx, 1);
+        this.performAutosave();
     },
     addNearExpiry() {
         this.openCustomEntryModal('near_expiry');
     },
     removeNearExpiry(idx) {
         this.nearExpiryDrugs.splice(idx, 1);
+        this.performAutosave();
     },
     addUrgentNeed() {
         this.openCustomEntryModal('urgent_need');
     },
     removeUrgentNeed(idx) {
         this.urgentNeeds.splice(idx, 1);
+        this.performAutosave();
     },
 
     // Autosave State & Methods
     openA4Preview: false,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
-    autosaveKey: 'kfh_autosave_pharmacy_{{ $date }}',
+    autosaveKey: 'kfh_autosave_pharmacy_v2_{{ $date }}_{{ \Illuminate\Support\Str::slug($shift) }}',
 
     init() {
         this.restoreAutosave();
@@ -379,15 +382,25 @@ function pharmacyReportForm() {
             if (saved) {
                 const data = JSON.parse(saved);
                 if (data && typeof data === 'object') {
-                    for (const k in data) {
-                        if (k === 'unknown' && data.longWaiting === undefined) {
-                            this.longWaiting = Number(data[k]) || 0;
-                        } else if (k === 'doctors' && Array.isArray(data[k])) {
-                            const docMap = { 'dr. hatem': 'Dr. Ahmed', 'dr. safiyo': 'Dr. Abdilqafar', 'dr. safyio': 'Dr. Abdilqafar', 'dr. jama': 'Dr. M. Salih' };
-                            this.doctors = data[k].map(d => ({ ...d, doctor: docMap[String(d?.doctor || '').trim().toLowerCase()] || d.doctor }));
-                        } else if (this[k] !== undefined) {
+                    const allowedKeys = [
+                        'insideRx', 'insideNotes', 'outsideRx', 'dispensedValue',
+                        'price', 'stockout', 'brandUnavailable', 'didNotPresent',
+                        'longWaiting', 'otherReason', 'otherDetails',
+                        'refundErrorCases', 'refundErrorAmount', 'refundReturnCases', 'refundReturnAmount',
+                        'debtTakenCases', 'debtTakenAmount', 'debtPaidCases', 'debtPaidAmount',
+                        'outOfStockDrugs', 'nearExpiryDrugs', 'urgentNeeds'
+                    ];
+                    for (const k of allowedKeys) {
+                        if (data[k] !== undefined) {
                             this[k] = data[k];
                         }
+                    }
+                    if (data.unknown !== undefined && data.longWaiting === undefined) {
+                        this.longWaiting = Number(data.unknown) || 0;
+                    }
+                    if (Array.isArray(data.doctors)) {
+                        const docMap = { 'dr. hatem': 'Dr. Ahmed', 'dr. safiyo': 'Dr. Abdilqafar', 'dr. safyio': 'Dr. Abdilqafar', 'dr. jama': 'Dr. M. Salih' };
+                        this.doctors = data.doctors.map(d => ({ ...d, doctor: docMap[String(d?.doctor || '').trim().toLowerCase()] || d.doctor }));
                     }
                     this.lastAutosavedAt = 'Restored';
                     this.autosaveStatus = 'saved';
@@ -447,7 +460,7 @@ function pharmacyReportForm() {
         const form = document.getElementById('pharmacy-submit-form');
         if (form) {
             form.status.value = 'submitted';
-            form.submit();
+            this.$nextTick(() => form.submit());
         }
     },
 
@@ -456,7 +469,7 @@ function pharmacyReportForm() {
         const form = document.getElementById('pharmacy-submit-form');
         if (form) {
             form.status.value = 'draft';
-            form.submit();
+            this.$nextTick(() => form.submit());
         }
     },
 
@@ -647,7 +660,7 @@ function pharmacyReportForm() {
     </div>
 
     {{-- Hidden Master Submission Form --}}
-    <form id="pharmacy-submit-form" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="pharmacy-submit-form" autocomplete="off" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 
@@ -899,6 +912,10 @@ function pharmacyReportForm() {
                         <div class="text-[10px] text-[var(--hc-text-muted)] mb-1" x-text="$store.app.locale === 'so' ? 'Faahfaahin kale' : 'Other cause'">Other cause</div>
                         <input type="number" min="0" x-model.number="otherReason" class="paper-input w-full text-center font-bold">
                     </div>
+                </div>
+                <div x-show="otherReason > 0" class="pt-2">
+                    <label class="text-[11px] font-bold text-[var(--hc-text-muted)] block mb-1">Sabab Kale (Other Reason Details):</label>
+                    <input type="text" x-model="otherDetails" class="paper-input w-full text-xs" placeholder="Describe specific reason for unserved prescription...">
                 </div>
             </div>
 
@@ -1569,6 +1586,22 @@ function pharmacyReportForm() {
                                 <span>Debt Taken: <strong class="text-[var(--hc-warning)]" x-text="'$' + parseFloat(debtTakenAmount||0).toFixed(2)"></strong></span>
                                 <span>Debt Paid: <strong class="text-[var(--hc-success)]" x-text="'$' + parseFloat(debtPaidAmount||0).toFixed(2)"></strong></span>
                                 <span>Net Exposure: <strong class="text-[var(--hc-purple)]" x-text="'$' + parseFloat(netDebtExposure||0).toFixed(2)"></strong></span>
+                            </div>
+                        </div>
+
+                        <!-- Section E Inventory Alerts -->
+                        <div class="p-4 border-b border-[var(--hc-border)] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                            <div>
+                                <span class="font-bold text-[var(--hc-danger)] block mb-1">Stockouts (<span x-text="outOfStockDrugs.length"></span>)</span>
+                                <span class="text-[var(--hc-text-muted)]" x-text="outOfStockDrugs.length ? outOfStockDrugs.join(', ') : 'None'"></span>
+                            </div>
+                            <div>
+                                <span class="font-bold text-[var(--hc-warning)] block mb-1">Near Expiry (<span x-text="nearExpiryDrugs.length"></span>)</span>
+                                <span class="text-[var(--hc-text-muted)]" x-text="nearExpiryDrugs.length ? nearExpiryDrugs.join(', ') : 'None'"></span>
+                            </div>
+                            <div>
+                                <span class="font-bold text-[var(--color-primary)] block mb-1">Urgent Needs (<span x-text="urgentNeeds.length"></span>)</span>
+                                <span class="text-[var(--hc-text-muted)]" x-text="urgentNeeds.length ? urgentNeeds.join(', ') : 'None'"></span>
                             </div>
                         </div>
 

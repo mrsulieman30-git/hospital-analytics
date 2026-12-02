@@ -2077,4 +2077,168 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertOk()
             ->assertSee('E.R to Inpatient (IPD) Transfer Count Conflict');
     }
+
+    public function test_laboratory_and_all_departments_preserve_mode_sync_show_and_print_pdf_parity(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $date = now()->subDays(17)->toDateString();
+        DailyReport::whereDate('report_date', $date)->delete();
+
+        // 1. Laboratory create page renders single DOM workspace (no duplicate refs/datalists) and shift-scoped autosave
+        $labCreateHtml = $this->actingAs($admin)
+            ->get(route('reports.create', ['department' => 'laboratory', 'date' => $date]))
+            ->assertOk()
+            ->assertSee("kfh_autosave_lab_v2_{$date}_24-hour-daily-summary")
+            ->assertSee('activeOrderedTests')
+            ->assertSee('id="lab-submit-form" autocomplete="off"', false)
+            ->getContent();
+
+        $this->assertSame(1, substr_count($labCreateHtml, 'x-ref="lmsFileInput"'));
+        $this->assertSame(1, substr_count($labCreateHtml, 'id="qc-tests-datalist"'));
+
+        // Submit non-zero Laboratory report and verify DB, detail show page, and print/PDF output match completely
+        $this->actingAs($admin)->post(route('reports.store'), [
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => $date,
+            'shift' => '24-Hour Daily Summary',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a_volume' => [
+                    'opd_patients' => 14,
+                    'opd_tests' => 28,
+                    'er_patients' => 6,
+                    'er_tests' => 15,
+                    'ipd_patients' => 4,
+                    'ipd_tests' => 11,
+                    'outside_walkin_pts' => 3,
+                    'outside_partner_pts' => 2,
+                    'outside_patients' => 5,
+                    'outside_tests' => 9,
+                    'total_patients' => 29,
+                    'total_tests' => 63,
+                    'tests_per_patient_ratio' => '2.17',
+                ],
+                'section_c_benches_and_quality' => [
+                    'haematology' => 25,
+                    'hematology' => 25,
+                    'biochemistry' => 18,
+                    'serology' => 10,
+                    'serology_immunology' => 10,
+                    'urine' => 10,
+                    'tests' => [
+                        ['test_name' => 'CBC', 'lab_type' => 'haematology', 'count' => 25],
+                        ['test_name' => 'RBG', 'lab_type' => 'biochemistry', 'count' => 18],
+                    ],
+                ],
+                'section_d_nil_items' => [
+                    'items' => [
+                        ['item_name' => 'HbA1c Cartridges', 'bench' => 'Biochemistry', 'reason' => 'Supplier delay', 'expected_restock' => '2026-12-03'],
+                    ],
+                ],
+                'section_e_lab_operations' => [
+                    'shift_handover' => [
+                        'shift_notes' => 'Handover Reagent Check Completed',
+                        'incoming_staff' => 'Halima Lab',
+                        'urgency_level' => 'routine',
+                    ],
+                ],
+            ],
+        ])->assertRedirect();
+
+        $labReport = DailyReport::where('department', 'laboratory')->whereDate('report_date', $date)->firstOrFail();
+
+        $this->actingAs($admin)->get(route('reports.show', $labReport))
+            ->assertOk()
+            ->assertSee('63')
+            ->assertSee('29')
+            ->assertSee('Outside &amp; B2B', false)
+            ->assertSee('HbA1c Cartridges')
+            ->assertSee('Handover Reagent Check Completed');
+
+        $this->actingAs($admin)->get(route('reports.print', $labReport))
+            ->assertOk()
+            ->assertSee('63')
+            ->assertSee('29')
+            ->assertSee('HbA1c Cartridges')
+            ->assertSee('Handover Reagent Check Completed')
+            ->assertSee('CBC')
+            ->assertSee('25');
+
+        $labPdfRes = $this->actingAs($admin)->get(route('reports.download', $labReport));
+        $labPdfRes->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertTrue(str_starts_with((string) $labPdfRes->getContent(), '%PDF-'));
+
+        // 2. Pharmacy submit -> verify show Section B renders served_rx/unserved_rx and print includes Section E
+        $this->actingAs($admin)->post(route('reports.store'), [
+            'department' => 'pharmacy',
+            'form_code' => 'ANL-PHM-01',
+            'report_date' => $date,
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => [
+                    'inside_rx_count' => 42,
+                    'inside_notes' => 'Heavy pediatric morning demand',
+                    'outside_rx_count' => 18,
+                    'total_served_rx' => 60,
+                    'total_dispensed_value' => 1450.50,
+                    'total_unserved_patients' => 4,
+                ],
+                'section_b_doctors' => [
+                    ['doctor' => 'Dr. Ahmed', 'served_rx' => 27, 'unserved_rx' => 3],
+                ],
+                'section_c_root_causes' => [
+                    'price' => 1,
+                    'stockout' => 3,
+                    'total_unserved' => 4,
+                ],
+                'section_d_financials' => [
+                    'debt_taken_cases' => 1,
+                    'debt_taken_amount' => 30,
+                ],
+                'section_e_inventory' => [
+                    'out_of_stock_drugs' => ['Cefixime 400mg'],
+                    'near_expiry_drugs' => ['Amoxicillin 500mg'],
+                    'urgent_needs' => ['Normal Saline 500ml — 10 cartons'],
+                ],
+            ],
+        ])->assertRedirect();
+
+        $phmReport = DailyReport::where('department', 'pharmacy')->whereDate('report_date', $date)->firstOrFail();
+
+        $this->actingAs($admin)->get(route('reports.show', $phmReport))
+            ->assertOk()
+            ->assertSee('Dr. Ahmed')
+            ->assertSee('27')
+            ->assertSee('90%')
+            ->assertSee('Normal Saline 500ml');
+
+        $this->actingAs($admin)->get(route('reports.print', $phmReport))
+            ->assertOk()
+            ->assertSee('Heavy pediatric morning demand')
+            ->assertSee('Cefixime 400mg')
+            ->assertSee('Amoxicillin 500mg')
+            ->assertSee('Normal Saline 500ml');
+
+        $phmPdfRes = $this->actingAs($admin)->get(route('reports.download', $phmReport));
+        $phmPdfRes->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertTrue(str_starts_with((string) $phmPdfRes->getContent(), '%PDF-'));
+
+        // 3. All 5 departments expose shift-scoped autosave keys and autocomplete="off" on submit forms
+        $expectedFormChecks = [
+            ['department' => 'pharmacy', 'shift' => 'Afternoon', 'key' => "kfh_autosave_pharmacy_v2_{$date}_afternoon", 'form' => 'id="pharmacy-submit-form" autocomplete="off"'],
+            ['department' => 'reception', 'shift' => 'Night', 'key' => "kfh_autosave_rec_v2_{$date}_night", 'form' => 'id="rec-submit-form" autocomplete="off"'],
+            ['department' => 'inpatient', 'shift' => '24-Hour Daily Summary', 'key' => "kfh_autosave_ipd_v2_{$date}_24-hour-daily-summary", 'form' => 'id="ipd-submit-form" autocomplete="off"'],
+            ['department' => 'emergency', 'shift' => 'Afternoon', 'key' => "kfh_autosave_emergency_v2_{$date}_afternoon", 'form' => 'id="er-submit-form" autocomplete="off"'],
+        ];
+
+        foreach ($expectedFormChecks as $chk) {
+            $this->actingAs($admin)
+                ->get(route('reports.create', ['department' => $chk['department'], 'date' => $date, 'shift' => $chk['shift']]))
+                ->assertOk()
+                ->assertSee($chk['key'])
+                ->assertSee($chk['form'], false);
+        }
+    }
 }

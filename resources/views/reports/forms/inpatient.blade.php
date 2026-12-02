@@ -451,7 +451,7 @@ function inpatientReportForm() {
         openA4Preview: false,
         autosaveStatus: 'idle',
         lastAutosavedAt: null,
-        autosaveKey: 'kfh_autosave_ipd_v2_{{ $date }}',
+        autosaveKey: 'kfh_autosave_ipd_v2_{{ $date }}_{{ \Illuminate\Support\Str::slug($shift) }}',
 
         init() {
             this.restoreAutosave();
@@ -572,7 +572,7 @@ function inpatientReportForm() {
             const form = document.getElementById('ipd-submit-form');
             if (form) {
                 form.status.value = 'submitted';
-                form.submit();
+                this.$nextTick(() => form.submit());
             }
         },
 
@@ -586,7 +586,7 @@ function inpatientReportForm() {
             const form = document.getElementById('ipd-submit-form');
             if (form) {
                 form.status.value = 'draft';
-                form.submit();
+                this.$nextTick(() => form.submit());
             }
         }
     };
@@ -761,7 +761,7 @@ function inpatientReportForm() {
     </div>
 
     {{-- Hidden Submit Form (All Section C fields explicitly default to 0) --}}
-    <form id="ipd-submit-form" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="ipd-submit-form" autocomplete="off" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 

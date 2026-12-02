@@ -90,7 +90,7 @@ function emergencyReportForm() {
     openA4Preview: false,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
-    autosaveKey: 'kfh_autosave_emergency_v2_{{ $date }}',
+    autosaveKey: 'kfh_autosave_emergency_v2_{{ $date }}_{{ \Illuminate\Support\Str::slug($shift) }}',
 
     init() {
         this.restoreAutosave();
@@ -114,7 +114,6 @@ function emergencyReportForm() {
                             this[k] = Math.max(0, parseInt(data[k], 10) || 0);
                         }
                     });
-                    if (data.shift) this.shift = data.shift;
                     this.lastAutosavedAt = 'Restored';
                     this.autosaveStatus = 'saved';
                 }
@@ -248,7 +247,7 @@ function emergencyReportForm() {
         const form = document.getElementById('er-submit-form');
         if (form) {
             form.status.value = 'submitted';
-            form.submit();
+            this.$nextTick(() => form.submit());
         }
     },
 
@@ -257,7 +256,7 @@ function emergencyReportForm() {
         const form = document.getElementById('er-submit-form');
         if (form) {
             form.status.value = 'draft';
-            form.submit();
+            this.$nextTick(() => form.submit());
         }
     },
 
@@ -533,7 +532,7 @@ function emergencyReportForm() {
     </div>
 
     {{-- Hidden Submit Form --}}
-    <form id="er-submit-form" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="er-submit-form" autocomplete="off" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 
@@ -929,9 +928,9 @@ function emergencyReportForm() {
                     </div>
                     <p class="text-[11px] text-[var(--hc-text-muted)]">Resuscitation &amp; critical trauma</p>
                     <div class="flex items-center gap-1 pt-1">
-                        <button type="button" @click="acuteCases = Math.max(0, parseInt(acuteCases || 0) - 1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="acuteCases" class="hc-input text-center font-bold text-sm w-24">
-                        <button type="button" @click="acuteCases = parseInt(acuteCases || 0) + 1" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('acuteCases', -1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="acuteCases" @input="setCountValue('acuteCases', $event.target.value, $event.target)" class="hc-input text-center font-bold text-sm w-24">
+                        <button type="button" @click="stepCountValue('acuteCases', 1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
                     </div>
                 </div>
 
@@ -942,9 +941,9 @@ function emergencyReportForm() {
                     </div>
                     <p class="text-[11px] text-[var(--hc-text-muted)]">Non-emergency walk-in triage</p>
                     <div class="flex items-center gap-1 pt-1">
-                        <button type="button" @click="opdInEr = Math.max(0, parseInt(opdInEr || 0) - 1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="opdInEr" class="hc-input text-center font-bold text-sm w-24">
-                        <button type="button" @click="opdInEr = parseInt(opdInEr || 0) + 1" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('opdInEr', -1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="opdInEr" @input="setCountValue('opdInEr', $event.target.value, $event.target)" class="hc-input text-center font-bold text-sm w-24">
+                        <button type="button" @click="stepCountValue('opdInEr', 1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
                     </div>
                 </div>
 
@@ -955,9 +954,9 @@ function emergencyReportForm() {
                     </div>
                     <p class="text-[11px] text-[var(--hc-text-muted)]">Post-care suture &amp; injections</p>
                     <div class="flex items-center gap-1 pt-1">
-                        <button type="button" @click="followUp = Math.max(0, parseInt(followUp || 0) - 1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="followUp" class="hc-input text-center font-bold text-sm w-24">
-                        <button type="button" @click="followUp = parseInt(followUp || 0) + 1" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('followUp', -1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="followUp" @input="setCountValue('followUp', $event.target.value, $event.target)" class="hc-input text-center font-bold text-sm w-24">
+                        <button type="button" @click="stepCountValue('followUp', 1)" class="w-8 h-8 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
                     </div>
                 </div>
             </div>
@@ -985,9 +984,9 @@ function emergencyReportForm() {
                     <span class="text-xs font-bold block text-[var(--hc-brand)]">1. Admitted IPD</span>
                     <span class="text-[10px] text-[var(--hc-text-muted)] block">Transferred to Wards</span>
                     <div class="flex items-center justify-center gap-1 mt-1">
-                        <button type="button" @click="admittedToIpd = Math.max(0, parseInt(admittedToIpd || 0) - 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="admittedToIpd" class="hc-input text-center font-bold text-xs w-14 py-0.5">
-                        <button type="button" @click="admittedToIpd = parseInt(admittedToIpd || 0) + 1" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('admittedToIpd', -1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="admittedToIpd" @input="setCountValue('admittedToIpd', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-0.5">
+                        <button type="button" @click="stepCountValue('admittedToIpd', 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
                     </div>
                 </div>
 
@@ -995,9 +994,9 @@ function emergencyReportForm() {
                     <span class="text-xs font-bold block text-[var(--hc-text)]">2. Observation</span>
                     <span class="text-[10px] text-[var(--hc-text-muted)] block">Short-stay ward</span>
                     <div class="flex items-center justify-center gap-1 mt-1">
-                        <button type="button" @click="obsWard = Math.max(0, parseInt(obsWard || 0) - 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="obsWard" class="hc-input text-center font-bold text-xs w-14 py-0.5">
-                        <button type="button" @click="obsWard = parseInt(obsWard || 0) + 1" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('obsWard', -1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="obsWard" @input="setCountValue('obsWard', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-0.5">
+                        <button type="button" @click="stepCountValue('obsWard', 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
                     </div>
                 </div>
 
@@ -1005,9 +1004,9 @@ function emergencyReportForm() {
                     <span class="text-xs font-bold block text-[var(--hc-success)]">3. Discharged</span>
                     <span class="text-[10px] text-[var(--hc-text-muted)] block">Sent home stable</span>
                     <div class="flex items-center justify-center gap-1 mt-1">
-                        <button type="button" @click="dischargedStable = Math.max(0, parseInt(dischargedStable || 0) - 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-success)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="dischargedStable" class="hc-input text-center font-bold text-xs w-14 py-0.5">
-                        <button type="button" @click="dischargedStable = parseInt(dischargedStable || 0) + 1" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-success)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('dischargedStable', -1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-success)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="dischargedStable" @input="setCountValue('dischargedStable', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-0.5">
+                        <button type="button" @click="stepCountValue('dischargedStable', 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-success)] hover:text-white">+</button>
                     </div>
                 </div>
 
@@ -1015,9 +1014,9 @@ function emergencyReportForm() {
                     <span class="text-xs font-bold block text-[var(--hc-warning)]">4. Referred Out</span>
                     <span class="text-[10px] text-[var(--hc-text-muted)] block">Specialized hospital</span>
                     <div class="flex items-center justify-center gap-1 mt-1">
-                        <button type="button" @click="referredOut = Math.max(0, parseInt(referredOut || 0) - 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="referredOut" class="hc-input text-center font-bold text-xs w-14 py-0.5">
-                        <button type="button" @click="referredOut = parseInt(referredOut || 0) + 1" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('referredOut', -1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="referredOut" @input="setCountValue('referredOut', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-0.5">
+                        <button type="button" @click="stepCountValue('referredOut', 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--color-primary)] hover:text-white">+</button>
                     </div>
                 </div>
 
@@ -1025,9 +1024,9 @@ function emergencyReportForm() {
                     <span class="text-xs font-bold block text-[var(--hc-danger)]">5. LAMA</span>
                     <span class="text-[10px] text-[var(--hc-text-muted)] block">Left against advice</span>
                     <div class="flex items-center justify-center gap-1 mt-1">
-                        <button type="button" @click="lama = Math.max(0, parseInt(lama || 0) - 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-danger)] hover:text-white">-</button>
-                        <input type="number" min="0" x-model.number="lama" class="hc-input text-center font-bold text-xs w-14 py-0.5">
-                        <button type="button" @click="lama = parseInt(lama || 0) + 1" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-danger)] hover:text-white">+</button>
+                        <button type="button" @click="stepCountValue('lama', -1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-danger)] hover:text-white">-</button>
+                        <input type="number" min="0" :value="lama" @input="setCountValue('lama', $event.target.value, $event.target)" class="hc-input text-center font-bold text-xs w-14 py-0.5">
+                        <button type="button" @click="stepCountValue('lama', 1)" class="w-6 h-6 rounded border border-[var(--hc-border)] bg-[var(--hc-surface)] text-xs font-bold hover:bg-[var(--hc-danger)] hover:text-white">+</button>
                     </div>
                 </div>
             </div>

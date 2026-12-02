@@ -578,6 +578,12 @@
                             Prescription Fill Rate: <strong>{{ $fillRate }}%</strong> &bull; Total Demand: {{ number_format($totalServedRx + $unserved) }} Patients
                         </td>
                     </tr>
+                    @if(!empty($secA['inside_notes']))
+                        <tr>
+                            <td><strong>Operational / Dispensing Notes:</strong></td>
+                            <td colspan="2">{{ $secA['inside_notes'] }}</td>
+                        </tr>
+                    @endif
                 </tbody>
             </table>
 
@@ -722,6 +728,66 @@
                     </tr>
                 </tbody>
             </table>
+
+            <!-- Pharmacy Section E: Formulary Inventory Alerts & Urgent Needs -->
+            @php
+                $secEInv = $report->form_data['section_e_inventory'] ?? [];
+                $outOfStock = $secEInv['out_of_stock_drugs'] ?? [];
+                $nearExpiry = $secEInv['near_expiry_drugs'] ?? [];
+                $urgentNeeds = $secEInv['urgent_needs'] ?? [];
+            @endphp
+            @if(!empty($outOfStock) || !empty($nearExpiry) || !empty($urgentNeeds))
+                <div class="section-banner">
+                    <span>Section E — Formulary Inventory Alerts, Near-Expiry &amp; Urgent Needs</span>
+                    <span>Diiwaanka Dawooyinka Go'an &amp; Baahida Degdegga ah</span>
+                </div>
+                <table class="booktabs-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 30%;">Inventory Alert Category</th>
+                            <th>Logged Medications / Supply Items</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong style="color: #C81D25;">Out of Stock / NIL Medications ({{ count($outOfStock) }})</strong></td>
+                            <td>
+                                @if(!empty($outOfStock))
+                                    @foreach($outOfStock as $d)
+                                        <span class="pdf-pill pdf-pill-rose">{{ $d }}</span>
+                                    @endforeach
+                                @else
+                                    <span style="color: #64748B;">None reported</span>
+                                @endif
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong style="color: #D97706;">Near Expiry (&lt;90 Days) ({{ count($nearExpiry) }})</strong></td>
+                            <td>
+                                @if(!empty($nearExpiry))
+                                    @foreach($nearExpiry as $d)
+                                        <span class="pdf-pill pdf-pill-amber">{{ $d }}</span>
+                                    @endforeach
+                                @else
+                                    <span style="color: #64748B;">None logged</span>
+                                @endif
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong style="color: #124E78;">Urgent Logistics Needs ({{ count($urgentNeeds) }})</strong></td>
+                            <td>
+                                @if(!empty($urgentNeeds))
+                                    @foreach($urgentNeeds as $n)
+                                        <span class="pdf-pill pdf-pill-indigo">{{ $n }}</span>
+                                    @endforeach
+                                @else
+                                    <span style="color: #64748B;">None logged</span>
+                                @endif
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            @endif
 
         @elseif($report->department === 'emergency')
             <!-- Emergency Section A: Triage Volume & Dispositions -->
@@ -1198,7 +1264,7 @@
                     ['name' => '12. TB & Acid-Fast Bacilli (Qaaxada)', 'count' => (int)($secC['tb_analysis'] ?? 0)],
                     ['name' => '13. Body Fluids & Cytology (Dheecaannada)', 'count' => (int)($secC['body_fluids'] ?? 0)],
                 ];
-                $activeOrderedTests = array_filter($secC['tests'] ?? [], fn($t) => ((int)($t['count'] ?? 0)) > 0);
+                $activeOrderedTests = array_filter($secC['all_tests'] ?? ($secC['tests'] ?? []), fn($t) => ((int)($t['count'] ?? 0)) > 0);
             @endphp
             <div class="section-banner">
                 <span>Section C — Clinical Bench Breakdown &amp; Quality Indicators</span>
@@ -1457,23 +1523,41 @@
                 <table class="booktabs-table">
                     <thead>
                         <tr>
-                            <th>Item Name</th>
-                            <th>Brand / Manufacturer</th>
+                            <th>Item Name &amp; Brand</th>
+                            <th>Category</th>
                             <th style="text-align: center;">Quantity</th>
-                            <th style="text-align: center;">Lot #</th>
-                            <th style="text-align: center;">Expiry Date</th>
-                            <th>Supplier Name</th>
+                            <th style="text-align: center;">Lot # &amp; Expiry</th>
+                            <th>Supplier / Invoice</th>
+                            <th style="text-align: center;">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach($secG as $inv)
                             <tr>
-                                <td><strong>{{ $inv['item_name'] ?? '—' }}</strong></td>
-                                <td>{{ $inv['brand'] ?? '—' }}</td>
+                                <td>
+                                    <strong>{{ $inv['item_name'] ?? '—' }}</strong>
+                                    @if(!empty($inv['brand']))
+                                        <span style="display: block; font-size: 7pt; color: #64748B;">{{ $inv['brand'] }}</span>
+                                    @endif
+                                </td>
+                                <td>{{ $inv['category'] ?? 'Reagent' }}</td>
                                 <td style="text-align: center; font-weight: bold;">{{ $inv['quantity'] ?? 0 }} {{ $inv['unit'] ?? 'Unit' }}</td>
-                                <td style="text-align: center; font-family: monospace; font-size: 7.5pt;">{{ $inv['lot_number'] ?? '—' }}</td>
-                                <td style="text-align: center; font-family: monospace;">{{ $inv['expiry_date'] ?? '—' }}</td>
-                                <td>{{ $inv['supplier_name'] ?? '—' }}</td>
+                                <td style="text-align: center; font-family: monospace; font-size: 7.5pt;">
+                                    {{ $inv['lot_number'] ?? '—' }}
+                                    @if(!empty($inv['expiry_date']))
+                                        <span style="display: block; color: #C81D25;">Exp: {{ $inv['expiry_date'] }}</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    {{ $inv['supplier_name'] ?? '—' }}
+                                    @if(!empty($inv['supplier_representative']) || !empty($inv['invoice_po_ref']))
+                                        <span style="display: block; font-size: 7pt; color: #64748B;">
+                                            {{ $inv['supplier_representative'] ?? '' }}
+                                            @if(!empty($inv['invoice_po_ref'])) ({{ $inv['invoice_po_ref'] }}) @endif
+                                        </span>
+                                    @endif
+                                </td>
+                                <td style="text-align: center; font-weight: bold;">{{ $inv['acceptance_status'] ?? 'Accepted & Stocked' }}</td>
                             </tr>
                         @endforeach
                     </tbody>

@@ -94,6 +94,11 @@
     $initialWalkinPts = ($hasReceptionSyncReport && ! $walkinManualOverride)
         ? $recLabOutsideCount
         : $savedWalkinPts;
+
+    $labAllowedShifts = $departmentForm?->allowed_shifts ?? ['24-Hour Daily Summary'];
+    if (! in_array($shift, $labAllowedShifts, true)) {
+        $labAllowedShifts[] = $shift;
+    }
 @endphp
 
 <script>
@@ -331,10 +336,12 @@ function laboratoryReportForm() {
             action_required: '',
             sync_with_patient: false
         });
+        this.performAutosave();
         this.$nextTick(() => window.lucide?.createIcons());
     },
     removeIncompleteTest(index) {
         this.incompleteTests.splice(index, 1);
+        this.performAutosave();
     },
     syncSampleId(inc) {
         inc.sample_id = inc.patient_id;
@@ -370,10 +377,12 @@ function laboratoryReportForm() {
             status: 'Resolved & Online',
             engineer_notified: 'No - Handled in-house'
         });
+        this.performAutosave();
         this.$nextTick(() => window.lucide?.createIcons());
     },
     removeEquipmentIssue(index) {
         this.equipmentIssues.splice(index, 1);
+        this.performAutosave();
     },
 
     initOperationsHelpers() {
@@ -511,14 +520,17 @@ function laboratoryReportForm() {
             calibration_date: this.reportDate + ' ' + timeStr,
             corrective_action: ''
         });
+        this.performAutosave();
         this.$nextTick(() => window.lucide?.createIcons());
     },
     removeCalibration(index) {
         this.calibrations.splice(index, 1);
+        this.performAutosave();
     },
     checkQcStatus(cal) {
         if (cal.measured_absorption === null || cal.measured_absorption === '' || isNaN(parseFloat(cal.measured_absorption))) {
             cal.qc_status = '';
+            this.performAutosave();
             return;
         }
         const diff = Math.abs(parseFloat(cal.measured_absorption) - parseFloat(cal.standard_absorption));
@@ -530,6 +542,7 @@ function laboratoryReportForm() {
         } else {
             cal.qc_status = 'failed';
         }
+        this.performAutosave();
     },
 
     capitalizeFirstLetter(str) {
@@ -1077,10 +1090,12 @@ function laboratoryReportForm() {
             reason: '',
             expected_restock: ''
         });
+        this.performAutosave();
         this.$nextTick(() => window.lucide?.createIcons());
     },
     removeNilItem(index) {
         this.nilItems.splice(index, 1);
+        this.performAutosave();
     },
 
     addPartner() {
@@ -1089,10 +1104,12 @@ function laboratoryReportForm() {
             patients: 0,
             tests: 0
         });
+        this.performAutosave();
         this.$nextTick(() => window.lucide?.createIcons());
     },
     removePartner(index) {
         this.partners.splice(index, 1);
+        this.performAutosave();
     },
 
     // Computed Properties
@@ -1169,6 +1186,10 @@ function laboratoryReportForm() {
         return this.allCatalogTests.filter(t => parseInt(t.count || 0) > 0);
     },
 
+    get activeOrderedTests() {
+        return this.orderedTests;
+    },
+
     get visibleTests() {
         let list = this.showAllTests ? this.allCatalogTests : this.orderedTests;
         if (this.testFilterType !== 'all') {
@@ -1193,6 +1214,7 @@ function laboratoryReportForm() {
                 item.count = Math.max(0, parseInt(count || 0));
             }
             this.recalculateBenchFromTests();
+            this.performAutosave();
         }
     },
 
@@ -1204,6 +1226,7 @@ function laboratoryReportForm() {
                 const oldCount = parseInt(item.count || 0);
                 item.count = Math.max(0, oldCount + addVal);
                 this.recalculateBenchFromTests();
+                this.performAutosave();
                 this.lmsSuccessToast = `Manual entry added: +${addVal} to ${testName} (Old: ${oldCount} + New: ${addVal} = ${item.count} total)`;
                 setTimeout(() => { if (this.lmsSuccessToast.startsWith('Manual entry')) this.lmsSuccessToast = ''; }, 5000);
             }
@@ -1326,6 +1349,7 @@ function laboratoryReportForm() {
         }
 
         this.openDateMismatchModal = false;
+        this.performAutosave();
         this.lmsSuccessToast = '✓ Cumulative LMS report imported: Latest shift totals reconciled cumulatively (' + (data.ordered_tests_count || 0) + ' active test orders, ' + Number(data.total_tests_examined || 0).toLocaleString() + ' total tests).';
         setTimeout(() => { this.lmsSuccessToast = ''; }, 7000);
         this.$nextTick(() => {
@@ -1344,7 +1368,7 @@ function laboratoryReportForm() {
     openA4Preview: false,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
-    autosaveKey: 'kfh_autosave_lab_{{ $date }}',
+    autosaveKey: 'kfh_autosave_lab_v2_{{ $date }}_{{ \Illuminate\Support\Str::slug($shift) }}',
 
     init() {
         this.restoreAutosave();
@@ -1366,10 +1390,38 @@ function laboratoryReportForm() {
             if (saved) {
                 const data = JSON.parse(saved);
                 if (data && typeof data === 'object') {
-                    for (const k in data) {
-                        if (this[k] !== undefined) {
-                            this[k] = data[k];
+                    const numericKeys = [
+                        'opdPts', 'opdTests', 'erPts', 'erTests', 'ipdPts', 'ipdTests',
+                        'walkinPts', 'partnerPts', 'outsideTests',
+                        'benchHematology', 'benchBiochemistry', 'benchSerology',
+                        'benchMicrobiology', 'benchHormones', 'benchBloodBank',
+                        'benchUrine', 'benchStool', 'benchQuantitative', 'benchCoagulation',
+                        'benchSemen', 'benchTb', 'benchBodyFluids',
+                        'sampleRejections', 'delayedTat', 'criticalValues'
+                    ];
+                    numericKeys.forEach(k => {
+                        if (data[k] !== undefined) {
+                            this[k] = Math.max(0, parseInt(data[k], 10) || 0);
                         }
+                    });
+                    if (data.walkinManualOverride !== undefined) this.walkinManualOverride = Boolean(data.walkinManualOverride);
+                    if (Array.isArray(data.partners)) this.partners = data.partners;
+                    if (Array.isArray(data.nilItems)) this.nilItems = data.nilItems;
+                    if (Array.isArray(data.incompleteTests)) this.incompleteTests = data.incompleteTests;
+                    if (Array.isArray(data.equipmentIssues)) this.equipmentIssues = data.equipmentIssues;
+                    if (data.shiftHandoverNotes !== undefined) this.shiftHandoverNotes = String(data.shiftHandoverNotes);
+                    if (data.incomingStaff !== undefined) this.incomingStaff = String(data.incomingStaff);
+                    if (data.managerNotes !== undefined) this.managerNotes = String(data.managerNotes);
+                    if (data.operationalUrgency !== undefined) this.operationalUrgency = String(data.operationalUrgency);
+                    if (Array.isArray(data.calibrations)) this.calibrations = data.calibrations;
+                    if (Array.isArray(data.receivedSupplies)) this.receivedSupplies = data.receivedSupplies;
+                    if (data.orderedTestCounts && typeof data.orderedTestCounts === 'object') {
+                        this.allCatalogTests.forEach(item => {
+                            const key = String(item.test_name || '').toUpperCase();
+                            if (data.orderedTestCounts[key] !== undefined) {
+                                item.count = Math.max(0, parseInt(data.orderedTestCounts[key], 10) || 0);
+                            }
+                        });
                     }
                     this.lastAutosavedAt = 'Restored';
                     this.autosaveStatus = 'saved';
@@ -1382,6 +1434,13 @@ function laboratoryReportForm() {
     performAutosave() {
         try {
             this.autosaveStatus = 'saving';
+            const orderedTestCounts = {};
+            (this.allCatalogTests || []).forEach(t => {
+                const cnt = Math.max(0, parseInt(t.count || 0));
+                if (cnt > 0 && t.test_name) {
+                    orderedTestCounts[String(t.test_name).toUpperCase()] = cnt;
+                }
+            });
             const dataToSave = {
                 opdPts: this.opdPts,
                 opdTests: this.opdTests,
@@ -1400,6 +1459,14 @@ function laboratoryReportForm() {
                 benchMicrobiology: this.benchMicrobiology,
                 benchHormones: this.benchHormones,
                 benchBloodBank: this.benchBloodBank,
+                benchUrine: this.benchUrine,
+                benchStool: this.benchStool,
+                benchQuantitative: this.benchQuantitative,
+                benchCoagulation: this.benchCoagulation,
+                benchSemen: this.benchSemen,
+                benchTb: this.benchTb,
+                benchBodyFluids: this.benchBodyFluids,
+                orderedTestCounts: orderedTestCounts,
                 sampleRejections: this.sampleRejections,
                 delayedTat: this.delayedTat,
                 criticalValues: this.criticalValues,
@@ -1412,7 +1479,6 @@ function laboratoryReportForm() {
                 operationalUrgency: this.operationalUrgency,
                 calibrations: this.calibrations,
                 receivedSupplies: this.receivedSupplies,
-                shift: this.shift,
                 labLead: this.labLead
             };
             localStorage.setItem(this.autosaveKey, JSON.stringify(dataToSave));
@@ -1435,7 +1501,7 @@ function laboratoryReportForm() {
         const form = document.getElementById('lab-submit-form');
         if (form) {
             form.status.value = 'submitted';
-            form.submit();
+            this.$nextTick(() => form.submit());
         }
     },
 
@@ -1444,7 +1510,7 @@ function laboratoryReportForm() {
         const form = document.getElementById('lab-submit-form');
         if (form) {
             form.status.value = 'draft';
-            form.submit();
+            this.$nextTick(() => form.submit());
         }
     },
 
@@ -1596,10 +1662,9 @@ function laboratoryReportForm() {
                 <div class="flex items-center gap-1">
                     <span class="text-[var(--hc-text-muted)] text-[11px] font-semibold hidden lg:inline">Shift:</span>
                     <select x-model="shift" @change="changeShift($event.target.value)" class="hc-input hc-select text-xs font-medium py-1 px-2 w-44 lg:w-48">
-                        <option value="Morning">Morning Shift (08:00 - 14:00)</option>
-                        <option value="Afternoon">Noon Shift (14:00 - 21:00)</option>
-                        <option value="Night">Night Shift (21:00 - 08:00)</option>
-                        <option value="24-Hour Daily Summary">24-Hour Daily Summary</option>
+                        @foreach($labAllowedShifts as $allowedShift)
+                            <option value="{{ $allowedShift }}">{{ $allowedShift }}</option>
+                        @endforeach
                     </select>
                     @if(isset($autoShift))
                         <span class="hc-badge hc-badge-info text-[10px] py-0.5 hidden xl:inline-flex" title="Auto-determined shift based on current hospital time">
@@ -1685,7 +1750,7 @@ function laboratoryReportForm() {
     {{-- ═══════════════════════════════════════════════════════════
          HIDDEN MASTER FORM (Serializes all 4 sections together)
          ═══════════════════════════════════════════════════════════ --}}
-    <form id="lab-submit-form" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="lab-submit-form" autocomplete="off" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 
@@ -1742,8 +1807,8 @@ function laboratoryReportForm() {
         <input type="hidden" name="form_data[section_c_benches_and_quality][delayed_tests_tat]" :value="delayedTat">
         <input type="hidden" name="form_data[section_c_benches_and_quality][critical_values_reported]" :value="criticalValues">
 
-        <!-- Individual Test Counts Serialized in Background -->
-        <template x-for="(testItem, idx) in allCatalogTests" :key="'cat-test-'+idx">
+        <!-- Individual Test Counts Serialized in Background (non-zero only to avoid PHP max_input_vars truncation) -->
+        <template x-for="(testItem, idx) in activeOrderedTests" :key="'cat-test-'+testItem.test_name">
             <div>
                 <input type="hidden" :name="`form_data[section_c_benches_and_quality][tests][${idx}][test_name]`" :value="testItem.test_name">
                 <input type="hidden" :name="`form_data[section_c_benches_and_quality][tests][${idx}][lab_type]`" :value="testItem.lab_type">
@@ -1828,11 +1893,12 @@ function laboratoryReportForm() {
     </form>
 
     {{-- ═══════════════════════════════════════════════════════════
-         AUTHENTIC A4 CLINICAL PAPER DOCUMENT SHEET
+         SINGLE-SOURCE LAB WORKSPACE (Mode A Paper & Mode B Guided share 1 DOM)
          ═══════════════════════════════════════════════════════════ --}}
-    <div class="paper-container" x-show="viewMode === 'paper'">
-        <!-- Mobile Pan Guidance Notice -->
-        <div class="sm:hidden flex items-center justify-between px-3.5 py-2 mb-3 rounded-md bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-[11px] text-[var(--hc-text-muted)] font-medium">
+    <div :class="viewMode === 'paper' ? 'paper-container' : 'space-y-6'">
+        <!-- Mobile Pan Guidance Notice (Mode A) -->
+        <div x-show="viewMode === 'paper'"
+             class="sm:hidden flex items-center justify-between px-3.5 py-2 mb-3 rounded-md bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-[11px] text-[var(--hc-text-muted)] font-medium">
             <span class="flex items-center gap-1.5">
                 <i data-lucide="move-horizontal" class="w-3.5 h-3.5"></i>
                 <span>Original A4 Clinical Sheet — Pan horizontally to view & fill</span>
@@ -1840,73 +1906,111 @@ function laboratoryReportForm() {
             <span class="font-mono text-[10px] font-bold uppercase bg-[var(--color-primary)] text-white px-1.5 py-0.5 rounded">A4 Sheet</span>
         </div>
 
-        <div class="paper-sheet">
-            {{-- Official Hospital Letterhead Header --}}
-            <div class="paper-header">
-                <div class="flex items-center justify-between">
-                    <div class="flex items-center gap-3">
-                        @if(!empty($hospital->logo_path))
-                            <img src="{{ asset($hospital->logo_path) }}" alt="Logo" class="h-12 w-auto object-contain">
-                        @else
-                            <div class="w-10 h-10 rounded bg-[var(--color-primary)] text-white flex items-center justify-center font-bold text-base">
-                                {{ substr($hospital->hospital_name ?? 'Kaafi Hospital', 0, 1) }}
+        <!-- Mode B Guided Banner -->
+        <div x-show="viewMode === 'guided'" x-cloak
+             class="hc-card bg-[var(--hc-surface)] border border-[var(--hc-border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-md bg-[var(--hc-purple)] text-white flex items-center justify-center font-bold text-sm shrink-0">
+                    <i data-lucide="layout-list" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h2 class="text-base font-bold text-[var(--hc-text)]">
+                        Mode B — Guided Laboratory Operations &amp; Quick Entry
+                    </h2>
+                    <p class="text-xs text-[var(--hc-text-muted)]">
+                        Touch stepper counters, bench tallies &amp; rapid clinical loggers &bull; Single unified form synchronized with Mode A (A4 Sheet)
+                    </p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3 text-xs">
+                <div class="hc-badge hc-badge-purple">
+                    <span class="font-bold">Total Tests:</span>
+                    <span class="font-mono font-bold" x-text="totalLabTests"></span>
+                </div>
+                <div class="hc-badge hc-badge-warning">
+                    <span class="font-bold">Incomplete:</span>
+                    <span class="font-mono font-bold" x-text="incompleteTests.length"></span>
+                </div>
+                <div class="hc-badge hc-badge-success">
+                    <span class="font-bold">QC Passed:</span>
+                    <span class="font-mono font-bold" x-text="qcPassedCount + '/' + calibrations.length"></span>
+                </div>
+                <button type="button" @click="viewMode = 'paper'" class="btn btn-secondary btn-xs">
+                    <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                    <span>Switch to A4 View</span>
+                </button>
+            </div>
+        </div>
+
+        <div :class="viewMode === 'paper' ? 'paper-sheet' : 'space-y-6'">
+            {{-- Official Hospital Letterhead Header (Mode A) --}}
+            <div x-show="viewMode === 'paper'">
+                <div class="paper-header">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            @if(!empty($hospital->logo_path))
+                                <img src="{{ asset($hospital->logo_path) }}" alt="Logo" class="h-12 w-auto object-contain">
+                            @else
+                                <div class="w-10 h-10 rounded bg-[var(--color-primary)] text-white flex items-center justify-center font-bold text-base">
+                                    {{ substr($hospital->hospital_name ?? 'Kaafi Hospital', 0, 1) }}
+                                </div>
+                            @endif
+                            <div>
+                                <h1 class="text-lg font-black uppercase tracking-wider text-[var(--hc-text)]">
+                                    {{ $hospital->hospital_name ?? 'KAAFI HOSPITAL' }}
+                                </h1>
+                                <p class="text-xs font-semibold text-[var(--hc-text-muted)]">
+                                    DEPARTMENT OF CLINICAL LABORATORY &amp; DIAGNOSTIC PATHOLOGY
+                                </p>
                             </div>
-                        @endif
+                        </div>
+                        <div class="text-right">
+                            <div class="inline-block px-2.5 py-1 bg-[var(--hc-text)] text-[var(--hc-surface)] font-mono font-bold text-xs rounded">
+                                FORM ID: ANL-LAB-04
+                            </div>
+                            <div class="text-[10px] text-[var(--hc-text-muted)] font-mono mt-1">ISO 15189:2022 &bull; CLINICAL AUDIT SHEET</div>
+                        </div>
+                    </div>
+
+                    {{-- Metadata Bar --}}
+                    <div class="paper-metadata-bar">
                         <div>
-                            <h1 class="text-lg font-black uppercase tracking-wider text-[var(--hc-text)]">
-                                {{ $hospital->hospital_name ?? 'KAAFI HOSPITAL' }}
-                            </h1>
-                            <p class="text-xs font-semibold text-[var(--hc-text-muted)]">
-                                DEPARTMENT OF CLINICAL LABORATORY &amp; DIAGNOSTIC PATHOLOGY
-                            </p>
+                            <span class="font-bold text-[var(--hc-text)]">REPORT DATE:</span>
+                            <input type="date" :value="reportDate" @change="navigateToDate($event.target.value)" class="paper-input ml-2 font-mono text-xs">
                         </div>
-                    </div>
-                    <div class="text-right">
-                        <div class="inline-block px-2.5 py-1 bg-[var(--hc-text)] text-[var(--hc-surface)] font-mono font-bold text-xs rounded">
-                            FORM ID: ANL-LAB-04
+                        <div>
+                            <span class="font-bold text-[var(--hc-text)]">DUTY PERIOD:</span>
+                            <span class="ml-2 font-mono font-bold text-xs text-[var(--hc-text)]" x-text="shift"></span>
                         </div>
-                        <div class="text-[10px] text-[var(--hc-text-muted)] font-mono mt-1">ISO 15189:2022 &bull; CLINICAL AUDIT SHEET</div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="font-bold text-[var(--hc-text)]">LAB TECHNOLOGIST:</span>
+                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 font-bold text-xs text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700">
+                                <i data-lucide="user-check" class="w-3 h-3 text-emerald-500"></i>
+                                {{ $displayLeadStaff }}
+                            </span>
+                        </div>
                     </div>
                 </div>
 
-                {{-- Metadata Bar --}}
-                <div class="paper-metadata-bar">
-                    <div>
-                        <span class="font-bold text-[var(--hc-text)]">REPORT DATE:</span>
-                        <input type="date" x-model="reportDate" class="paper-input ml-2 font-mono text-xs">
+                {{-- Tab Sub-Letterhead Bar displaying Active Module --}}
+                <div class="bg-[var(--hc-surface-alt)] px-6 py-2.5 border-b border-[var(--hc-border)] flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--hc-text-muted)]">ACTIVE CLINICAL MODULE:</span>
+                        <span class="font-bold text-xs font-mono" :style="'color: var(--color-primary);'" x-text="
+                            activeSection === 'daily-report' ? 'MODULE 1: DAILY DIAGNOSTIC VOLUME & BENCH REGISTER (SEC A - D)' :
+                            (activeSection === 'operations' ? 'MODULE 2: LAB OPERATIONS, INCOMPLETE TESTS & SHIFT HANDOVER (SEC E)' :
+                            (activeSection === 'quality-control' ? 'MODULE 3: QUALITY CONTROL & ANALYZER CALIBRATIONS (SEC F)' :
+                            'MODULE 4: RECEIVED REAGENTS & SUPPLIES INVENTORY INTAKE (SEC G)'))
+                        "></span>
                     </div>
-                    <div>
-                        <span class="font-bold text-[var(--hc-text)]">DUTY PERIOD:</span>
-                        <span class="ml-2 font-mono font-bold text-xs text-[var(--hc-text)]" x-text="shift"></span>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                        <span class="font-bold text-[var(--hc-text)]">LAB TECHNOLOGIST:</span>
-                        <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 font-bold text-xs text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700">
-                            <i data-lucide="user-check" class="w-3 h-3 text-emerald-500"></i>
-                            {{ $displayLeadStaff }}
-                        </span>
+                    <div class="text-[11px] font-mono text-[var(--hc-text-muted)]">
+                        Document Ref: <strong class="text-[var(--hc-text)]">KFH-LAB-2026</strong>
                     </div>
                 </div>
             </div>
 
-            {{-- Tab Sub-Letterhead Bar displaying Active Module --}}
-            <div class="bg-[var(--hc-surface-alt)] px-6 py-2.5 border-b border-[var(--hc-border)] flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--hc-text-muted)]">ACTIVE CLINICAL MODULE:</span>
-                    <span class="font-bold text-xs font-mono" :style="'color: var(--color-primary);'" x-text="
-                        activeSection === 'daily-report' ? 'MODULE 1: DAILY DIAGNOSTIC VOLUME & BENCH REGISTER (SEC A - D)' :
-                        (activeSection === 'operations' ? 'MODULE 2: LAB OPERATIONS, INCOMPLETE TESTS & SHIFT HANDOVER (SEC E)' :
-                        (activeSection === 'quality-control' ? 'MODULE 3: QUALITY CONTROL & ANALYZER CALIBRATIONS (SEC F)' :
-                        'MODULE 4: RECEIVED REAGENTS & SUPPLIES INVENTORY INTAKE (SEC G)'))
-                    "></span>
-                </div>
-                <div class="text-[11px] font-mono text-[var(--hc-text-muted)]">
-                    Document Ref: <strong class="text-[var(--hc-text)]">KFH-LAB-2026</strong>
-                </div>
-            </div>
-
-            {{-- Dedicated Section Workspaces Inside Paper Sheet --}}
-            <div class="p-6 space-y-6">
+            {{-- Dedicated Single-Instance Section Workspaces --}}
+            <div :class="viewMode === 'paper' ? 'p-6 space-y-6' : 'space-y-6'">
                 {{-- Section 1: Daily Diagnostic Report --}}
                 <div x-show="activeSection === 'daily-report'"
                      x-cloak
@@ -1944,101 +2048,18 @@ function laboratoryReportForm() {
                 </div>
             </div>
 
-            {{-- Signature Verification Footer --}}
-            <div class="px-6 py-4 bg-[var(--hc-surface-alt)] border-t border-[var(--hc-border)] flex flex-col sm:flex-row items-center justify-between text-xs text-[var(--hc-text-muted)] gap-3">
+            {{-- Signature Verification Footer (Mode A) --}}
+            <div x-show="viewMode === 'paper'"
+                 class="px-6 py-4 bg-[var(--hc-surface-alt)] border-t border-[var(--hc-border)] flex flex-col sm:flex-row items-center justify-between text-xs text-[var(--hc-text-muted)] gap-3">
                 <div class="flex items-center gap-2">
                     <i data-lucide="shield-check" class="w-4 h-4 text-[var(--hc-success)]"></i>
                     <span>Official Kaafi Hospital Clinical Laboratory Audit Sheet &bull; All entries certified by Duty Technologist</span>
                 </div>
                 <div class="font-mono text-[11px] font-bold text-[var(--hc-text)]">
-                    Audit Status: <span class="text-[var(--hc-brand)] uppercase">Draft Pending Review</span>
+                    Audit Status: <span class="text-[var(--hc-brand)] uppercase">{{ strtoupper($report->status ?? 'Draft Pending Review') }}</span>
                 </div>
             </div>
         </div>
-    </div>
-
-    {{-- ═══════════════════════════════════════════════════════════
-         MODE B: MODERN GUIDED FORM VIEW (Fast Step-by-Step Entry)
-         ═══════════════════════════════════════════════════════════ --}}
-    <div x-show="viewMode === 'guided'" x-cloak class="space-y-6"
-         x-transition:enter="transition ease-out duration-150"
-         x-transition:enter-start="opacity-0 translate-y-1"
-         x-transition:enter-end="opacity-100 translate-y-0">
-
-        <!-- Mode B Banner -->
-        <div class="hc-card bg-[var(--hc-surface)] border border-[var(--hc-border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-md bg-[var(--hc-purple)] text-white flex items-center justify-center font-bold text-sm shrink-0">
-                    <i data-lucide="layout-list" class="w-5 h-5"></i>
-                </div>
-                <div>
-                    <h2 class="text-base font-bold text-[var(--hc-text)]">
-                        Mode B — Guided Laboratory Operations &amp; Quick Entry
-                    </h2>
-                    <p class="text-xs text-[var(--hc-text-muted)]">
-                        Touch stepper counters, bench tallies &amp; rapid clinical loggers &bull; Fully synchronized with Mode A (A4 Sheet)
-                    </p>
-                </div>
-            </div>
-            <div class="flex items-center gap-3 text-xs">
-                <div class="hc-badge hc-badge-purple">
-                    <span class="font-bold">Total Tests:</span>
-                    <span class="font-mono font-bold" x-text="totalLabTests"></span>
-                </div>
-                <div class="hc-badge hc-badge-warning">
-                    <span class="font-bold">Incomplete:</span>
-                    <span class="font-mono font-bold" x-text="incompleteTests.length"></span>
-                </div>
-                <div class="hc-badge hc-badge-success">
-                    <span class="font-bold">QC Passed:</span>
-                    <span class="font-mono font-bold" x-text="qcPassedCount + '/' + calibrations.length"></span>
-                </div>
-                <button type="button" @click="viewMode = 'paper'" class="btn btn-secondary btn-xs">
-                    <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
-                    <span>Switch to A4 View</span>
-                </button>
-            </div>
-        </div>
-
-        {{-- Mode B Section Workspaces --}}
-        <div class="space-y-6">
-            {{-- Section 1: Daily Diagnostic Report --}}
-            <div x-show="activeSection === 'daily-report'"
-                 x-cloak
-                 x-transition:enter="transition ease-out duration-150"
-                 x-transition:enter-start="opacity-0 translate-y-1"
-                 x-transition:enter-end="opacity-100 translate-y-0">
-                @include('reports.forms.lab.daily-report')
-            </div>
-
-            {{-- Section 2: Lab Operations & Shift Handover --}}
-            <div x-show="activeSection === 'operations'"
-                 x-cloak
-                 x-transition:enter="transition ease-out duration-150"
-                 x-transition:enter-start="opacity-0 translate-y-1"
-                 x-transition:enter-end="opacity-100 translate-y-0">
-                @include('reports.forms.lab.operations')
-            </div>
-
-            {{-- Section 3: Quality Control & Calibrations --}}
-            <div x-show="activeSection === 'quality-control'"
-                 x-cloak
-                 x-transition:enter="transition ease-out duration-150"
-                 x-transition:enter-start="opacity-0 translate-y-1"
-                 x-transition:enter-end="opacity-100 translate-y-0">
-                @include('reports.forms.lab.quality-control')
-            </div>
-
-            {{-- Section 4: Inventory & Supplies --}}
-            <div x-show="activeSection === 'inventory'"
-                 x-cloak
-                 x-transition:enter="transition ease-out duration-150"
-                 x-transition:enter-start="opacity-0 translate-y-1"
-                 x-transition:enter-end="opacity-100 translate-y-0">
-                @include('reports.forms.lab.inventory')
-            </div>
-        </div>
-
     </div>
 
     {{-- ═══════════════════════════════════════════════════════════
@@ -2132,10 +2153,42 @@ function laboratoryReportForm() {
                         </div>
 
                         <!-- Section A Preview Summary -->
-                        <div class="p-4 border-b border-[var(--hc-border)] space-y-2">
+                        <div class="p-4 border-b border-[var(--hc-border)] space-y-3">
                             <div class="flex items-center justify-between">
-                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">MODULE 1: DIAGNOSTIC TEST VOLUME &amp; BENCH TALLY</span>
-                                <span class="font-mono text-xs font-bold text-[var(--color-primary)]" x-text="'Total: ' + totalLabTests + ' Tests (' + testsPerPatientRatio + 'x/pt)'"></span>
+                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">SECTION A: PATIENT &amp; DIAGNOSTIC VOLUME BY SOURCE</span>
+                                <span class="font-mono text-xs font-bold text-[var(--color-primary)]" x-text="'Total: ' + totalLabPatients + ' Patients · ' + totalLabTests + ' Tests (' + testsPerPatientRatio + 'x/pt)'"></span>
+                            </div>
+                            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                                <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-center">
+                                    <span class="text-[9px] uppercase text-[var(--hc-text-muted)] block">OPD Clinic</span>
+                                    <span class="font-bold text-sm font-mono text-[var(--hc-text)]" x-text="opdTests + ' tests'"></span>
+                                    <span class="text-[10px] text-[var(--hc-text-muted)] block" x-text="opdPts + ' pts'"></span>
+                                </div>
+                                <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-center">
+                                    <span class="text-[9px] uppercase text-[var(--hc-text-muted)] block">E.R STAT</span>
+                                    <span class="font-bold text-sm font-mono text-[var(--hc-danger)]" x-text="erTests + ' tests'"></span>
+                                    <span class="text-[10px] text-[var(--hc-text-muted)] block" x-text="erPts + ' pts'"></span>
+                                </div>
+                                <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-center">
+                                    <span class="text-[9px] uppercase text-[var(--hc-text-muted)] block">IPD Wards</span>
+                                    <span class="font-bold text-sm font-mono text-[var(--hc-text)]" x-text="ipdTests + ' tests'"></span>
+                                    <span class="text-[10px] text-[var(--hc-text-muted)] block" x-text="ipdPts + ' pts'"></span>
+                                </div>
+                                <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-center">
+                                    <span class="text-[9px] uppercase text-[var(--hc-text-muted)] block">Outside / B2B</span>
+                                    <span class="font-bold text-sm font-mono text-[var(--hc-text)]" x-text="outsideTests + ' tests'"></span>
+                                    <span class="text-[10px] text-[var(--hc-text-muted)] block" x-text="totalOutsidePts + ' pts (' + walkinPts + 'w/' + partnerPts + 'b)'"></span>
+                                </div>
+                                <div class="p-2 rounded bg-purple-500/10 border border-purple-500/30 text-center">
+                                    <span class="text-[9px] uppercase text-purple-600 dark:text-purple-300 block">Grand Total</span>
+                                    <span class="font-bold text-sm font-mono text-purple-600 dark:text-purple-300" x-text="totalLabTests + ' tests'"></span>
+                                    <span class="text-[10px] text-purple-600 dark:text-purple-400 block" x-text="totalLabPatients + ' patients'"></span>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-between pt-2 border-t border-[var(--hc-border)]">
+                                <span class="font-bold text-xs uppercase tracking-wider text-[var(--hc-text)]">MODULE 1: 13 CLINICAL BENCH TALLIES</span>
+                                <span class="font-mono text-xs font-bold text-[var(--color-primary)]" x-text="'Sum: ' + Number(totalBenchTests).toLocaleString() + ' Bench Tests · Active Ordered: ' + activeOrderedTests.length"></span>
                             </div>
                             <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs font-mono">
                                 <div class="p-2 rounded bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-center">

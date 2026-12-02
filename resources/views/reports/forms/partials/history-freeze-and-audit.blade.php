@@ -357,12 +357,15 @@ window.KaafiReportHistoryGuard = window.KaafiReportHistoryGuard || (() => {
         // Mark top date/mode/view/navigation controls as exempt automatically
         const topToolbar = root.querySelector('.hc-card');
         if (topToolbar) {
-            topToolbar.querySelectorAll('input[type="date"], a, [data-freeze-exempt], button').forEach((btn) => {
+            topToolbar.querySelectorAll('input[type="date"], select, a, [data-freeze-exempt], button').forEach((btn) => {
                 const text = (btn.textContent || '').trim();
                 const clickAttr = btn.getAttribute('@click') || '';
+                const changeAttr = btn.getAttribute('@change') || '';
                 const isNavOrModeOrPreview =
                     btn.tagName === 'A' ||
+                    btn.tagName === 'SELECT' ||
                     btn.type === 'date' ||
+                    changeAttr.includes('changeShift') ||
                     clickAttr.includes('prevDay') ||
                     clickAttr.includes('nextDay') ||
                     clickAttr.includes('goToToday') ||

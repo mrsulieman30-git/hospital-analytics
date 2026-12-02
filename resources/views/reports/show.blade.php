@@ -229,26 +229,26 @@
                         <thead class="bg-slate-50 dark:bg-slate-800/60 uppercase font-mono text-[10px] text-slate-500">
                             <tr>
                                 <th class="p-2.5">Prescribing Physician</th>
-                                <th class="p-2.5 text-center">Rx Written</th>
-                                <th class="p-2.5 text-center">Rx Dispensed (Captured)</th>
-                                <th class="p-2.5 text-center">Unserved / Dropped</th>
-                                <th class="p-2.5 text-right">Capture Conversion</th>
+                                <th class="p-2.5 text-center">Served Rx</th>
+                                <th class="p-2.5 text-center">Unserved Rx</th>
+                                <th class="p-2.5 text-center">Total Rx</th>
+                                <th class="p-2.5 text-right">Fill Rate</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                             @foreach($secB as $doc)
                                 @php
-                                    $written = (int) ($doc['written'] ?? ($doc['prescriptions_written'] ?? 0));
-                                    $dispensed = (int) ($doc['dispensed'] ?? ($doc['prescriptions_dispensed'] ?? 0));
-                                    $unserved = (int) ($doc['unserved'] ?? max(0, $written - $dispensed));
-                                    $rate = $written > 0 ? round(($dispensed / $written) * 100) : 100;
+                                    $served = (int) ($doc['served_rx'] ?? ($doc['dispensed'] ?? ($doc['prescriptions_dispensed'] ?? 0)));
+                                    $unserved = (int) ($doc['unserved_rx'] ?? ($doc['unserved'] ?? 0));
+                                    $total = $served + $unserved;
+                                    $rate = $total > 0 ? round(($served / $total) * 100, 1) : 100;
                                 @endphp
                                 <tr>
                                     <td class="p-2.5 font-bold text-slate-900 dark:text-white">{{ $doc['doctor'] ?? ($doc['name'] ?? '—') }}</td>
-                                    <td class="p-2.5 text-center font-mono">{{ $written }}</td>
-                                    <td class="p-2.5 text-center font-mono font-bold text-emerald-600">{{ $dispensed }}</td>
+                                    <td class="p-2.5 text-center font-mono font-bold text-emerald-600">{{ $served }}</td>
                                     <td class="p-2.5 text-center font-mono text-rose-500">{{ $unserved }}</td>
-                                    <td class="p-2.5 text-right font-mono font-bold" :class="{{ $rate >= 85 ? "'text-emerald-600'" : "'text-amber-600'" }}">
+                                    <td class="p-2.5 text-center font-mono">{{ $total }}</td>
+                                    <td class="p-2.5 text-right font-mono font-bold {{ $rate >= 85 ? 'text-emerald-600' : 'text-amber-600' }}">
                                         {{ $rate }}%
                                     </td>
                                 </tr>
@@ -331,13 +331,13 @@
             </div>
         </div>
 
-        <!-- Inventory Alerts: Stockout & Near Expiry -->
-        @if(!empty($secE['out_of_stock_drugs']) || !empty($secE['near_expiry_drugs']))
+        <!-- Inventory Alerts: Stockout, Near Expiry & Urgent Logistics Needs -->
+        @if(!empty($secE['out_of_stock_drugs']) || !empty($secE['near_expiry_drugs']) || !empty($secE['urgent_needs']))
             <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-3">
                 <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                    Formulary Inventory &amp; Stock Alerts
+                    Formulary Inventory, Stock Alerts &amp; Urgent Needs
                 </h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                     @if(!empty($secE['out_of_stock_drugs']))
                         <div>
                             <span class="font-semibold text-rose-600 flex items-center gap-1.5 mb-2">
@@ -369,28 +369,20 @@
                             </div>
                         </div>
                     @endif
-                </div>
-            </div>
-        @endif
 
-        <!-- Section C: Department Operational & Logistical Needs -->
-        @if(!empty($secNeeds))
-            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
-                <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                    <i data-lucide="clipboard-check" class="w-4 h-4 text-indigo-500"></i>
-                    <span>Section C — Front Desk Operational Observations &amp; Support Requests</span>
-                </h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    @if(!empty($secNeeds['shift_notes']))
-                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
-                            <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Shift Handover Remarks:</span>
-                            <p class="text-slate-600 dark:text-slate-400 leading-relaxed">{{ $secNeeds['shift_notes'] }}</p>
-                        </div>
-                    @endif
-                    @if(!empty($secNeeds['equipment_needs']))
-                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
-                            <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Equipment &amp; Stationery Needs:</span>
-                            <p class="text-slate-600 dark:text-slate-400 leading-relaxed">{{ $secNeeds['equipment_needs'] }}</p>
+                    @if(!empty($secE['urgent_needs']))
+                        <div>
+                            <span class="font-semibold text-indigo-600 flex items-center gap-1.5 mb-2">
+                                <i data-lucide="package-plus" class="w-3.5 h-3.5"></i>
+                                Urgent Logistics Needs:
+                            </span>
+                            <div class="flex flex-wrap gap-1.5">
+                                @foreach($secE['urgent_needs'] as $need)
+                                    <span class="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                        {{ $need }}
+                                    </span>
+                                @endforeach
+                            </div>
                         </div>
                     @endif
                 </div>
@@ -761,6 +753,7 @@
             $secA = $report->form_data['section_a_volume'] ?? [];
             $secB = $report->form_data['section_b_partners'] ?? [];
             $secC = $report->form_data['section_c_benches_and_quality'] ?? [];
+            $secD = $report->form_data['section_d_nil_items'] ?? [];
             $secE = $report->form_data['section_e_lab_operations'] ?? [];
             $secF = $report->form_data['section_f_quality_control'] ?? [];
             $secG = $report->form_data['section_g_inventory_supplies'] ?? [];
@@ -780,7 +773,7 @@
                 </span>
             </div>
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
                 <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
                     <span class="text-[11px] font-bold text-slate-400 uppercase">OPD Outpatient</span>
                     <div class="text-xl font-black text-slate-900 dark:text-white mt-1">{{ number_format($secA['opd_tests'] ?? 0) }}</div>
@@ -795,6 +788,11 @@
                     <span class="text-[11px] font-bold text-cyan-700 dark:text-cyan-300 uppercase">Inpatient Wards</span>
                     <div class="text-xl font-black text-cyan-700 dark:text-cyan-300 mt-1">{{ number_format($secA['ipd_tests'] ?? 0) }}</div>
                     <span class="text-[10px] text-cyan-600">{{ $secA['ipd_patients'] ?? 0 }} patients</span>
+                </div>
+                <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-800/40">
+                    <span class="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 uppercase">Outside &amp; B2B</span>
+                    <div class="text-xl font-black text-indigo-700 dark:text-indigo-300 mt-1">{{ number_format($secA['outside_tests'] ?? 0) }}</div>
+                    <span class="text-[10px] text-indigo-600">{{ $secA['outside_patients'] ?? 0 }} pts ({{ $secA['outside_walkin_pts'] ?? 0 }}W / {{ $secA['outside_partner_pts'] ?? 0 }}B)</span>
                 </div>
                 <div class="p-3 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/40">
                     <span class="text-[11px] font-bold text-purple-700 dark:text-purple-300 uppercase">Total Tests</span>
@@ -1056,27 +1054,105 @@
             </div>
         @endif
 
-        <!-- Section C: Department Operational & Logistical Needs -->
-        @if(!empty($secNeeds))
+        <!-- Section D: Out of Stock / NIL Diagnostic Reagents -->
+        @if(!empty($secD['items']))
             <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
-                <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                    <i data-lucide="clipboard-check" class="w-4 h-4 text-indigo-500"></i>
-                    <span>Section C — Front Desk Operational Observations &amp; Support Requests</span>
-                </h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    @if(!empty($secNeeds['shift_notes']))
-                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
-                            <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Shift Handover Remarks:</span>
-                            <p class="text-slate-600 dark:text-slate-400 leading-relaxed">{{ $secNeeds['shift_notes'] }}</p>
-                        </div>
-                    @endif
-                    @if(!empty($secNeeds['equipment_needs']))
-                        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
-                            <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Equipment &amp; Stationery Needs:</span>
-                            <p class="text-slate-600 dark:text-slate-400 leading-relaxed">{{ $secNeeds['equipment_needs'] }}</p>
-                        </div>
+                <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                    <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="alert-octagon" class="w-4 h-4 text-rose-500"></i>
+                        <span>Section D — Out of Stock / NIL Diagnostic Reagents</span>
+                    </h3>
+                    <span class="text-xs font-mono font-bold text-rose-600">{{ count($secD['items']) }} Reagent(s)</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-bold uppercase text-[10px]">
+                            <tr>
+                                <th class="p-2">Reagent / Consumable</th>
+                                <th class="p-2">Bench Section</th>
+                                <th class="p-2">Stockout Reason</th>
+                                <th class="p-2 text-right">Expected Restock</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                            @foreach($secD['items'] as $nil)
+                                <tr>
+                                    <td class="p-2 font-bold text-rose-600">{{ $nil['item_name'] ?? '—' }}</td>
+                                    <td class="p-2 text-slate-500">{{ $nil['bench'] ?? '—' }}</td>
+                                    <td class="p-2 text-slate-600 dark:text-slate-400">{{ $nil['reason'] ?? 'Supply delay' }}</td>
+                                    <td class="p-2 text-right font-mono">{{ $nil['expected_restock'] ?? 'Pending' }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
+
+        <!-- Section E.2 & E.3: Equipment Troubleshooting & Shift Handover -->
+        @php
+            $eqIssues = $secE['equipment_troubleshooting'] ?? [];
+            $handover = $secE['shift_handover'] ?? [];
+        @endphp
+        @if(!empty($eqIssues) || !empty($handover['shift_notes']) || !empty($handover['incoming_staff']) || !empty($handover['manager_notes']))
+            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                    <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="wrench" class="w-4 h-4 text-indigo-500"></i>
+                        <span>Section E.2 &amp; E.3 — Equipment Troubleshooting &amp; Shift Handover</span>
+                    </h3>
+                    @if(!empty($handover['urgency_level']))
+                        <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase {{ ($handover['urgency_level'] ?? '') === 'critical' ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300' }}">
+                            Urgency: {{ $handover['urgency_level'] }}
+                        </span>
                     @endif
                 </div>
+                @if(!empty($eqIssues))
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-xs text-left">
+                            <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-bold uppercase text-[10px]">
+                                <tr>
+                                    <th class="p-2">Analyzer</th>
+                                    <th class="p-2">Issue Description</th>
+                                    <th class="p-2">Action Taken</th>
+                                    <th class="p-2 text-center">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                                @foreach($eqIssues as $eq)
+                                    <tr>
+                                        <td class="p-2 font-bold">{{ $eq['equipment_name'] ?? '—' }}</td>
+                                        <td class="p-2 text-slate-600 dark:text-slate-400">{{ $eq['issue_description'] ?? '—' }}</td>
+                                        <td class="p-2 text-slate-600 dark:text-slate-400">{{ $eq['troubleshooting_action'] ?? '—' }}</td>
+                                        <td class="p-2 text-center font-semibold">{{ $eq['status'] ?? 'Resolved' }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+                @if(!empty($handover['shift_notes']) || !empty($handover['incoming_staff']) || !empty($handover['manager_notes']))
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        @if(!empty($handover['incoming_staff']))
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
+                                <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Incoming Relief Staff:</span>
+                                <p class="text-slate-600 dark:text-slate-400">{{ $handover['incoming_staff'] }}</p>
+                            </div>
+                        @endif
+                        @if(!empty($handover['shift_notes']))
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60">
+                                <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Shift Handover Notes:</span>
+                                <p class="text-slate-600 dark:text-slate-400 whitespace-pre-line">{{ $handover['shift_notes'] }}</p>
+                            </div>
+                        @endif
+                        @if(!empty($handover['manager_notes']))
+                            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60 md:col-span-2">
+                                <span class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Manager / Supervisor Notes:</span>
+                                <p class="text-slate-600 dark:text-slate-400">{{ $handover['manager_notes'] }}</p>
+                            </div>
+                        @endif
+                    </div>
+                @endif
             </div>
         @endif
 

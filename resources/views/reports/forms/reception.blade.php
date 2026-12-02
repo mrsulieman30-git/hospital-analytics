@@ -167,7 +167,7 @@ function receptionReportForm() {
         openA4Preview: false,
         autosaveStatus: 'idle',
         lastAutosavedAt: null,
-        autosaveKey: 'kfh_autosave_rec_v2_{{ $date }}',
+        autosaveKey: 'kfh_autosave_rec_v2_{{ $date }}_{{ \Illuminate\Support\Str::slug($shift) }}',
 
         init() {
             this.restoreAutosave();
@@ -198,7 +198,6 @@ function receptionReportForm() {
                         if (Array.isArray(data.doctors)) this.doctors = data.doctors;
                         if (Array.isArray(data.bottlenecks)) this.bottlenecks = data.bottlenecks;
                         if (Array.isArray(data.refunds)) this.refunds = data.refunds;
-                        if (data.shift) this.shift = data.shift;
                         this.lastAutosavedAt = 'Restored';
                         this.autosaveStatus = 'saved';
                     }
@@ -437,7 +436,7 @@ function receptionReportForm() {
             const form = document.getElementById('rec-submit-form');
             if (form) {
                 form.status.value = 'submitted';
-                form.submit();
+                this.$nextTick(() => form.submit());
             }
         },
 
@@ -446,7 +445,7 @@ function receptionReportForm() {
             const form = document.getElementById('rec-submit-form');
             if (form) {
                 form.status.value = 'draft';
-                form.submit();
+                this.$nextTick(() => form.submit());
             }
         },
 
@@ -642,7 +641,7 @@ function receptionReportForm() {
     </div>
 
     {{-- Hidden Form --}}
-    <form id="rec-submit-form" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="rec-submit-form" autocomplete="off" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 
