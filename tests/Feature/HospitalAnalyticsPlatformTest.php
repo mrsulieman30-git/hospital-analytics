@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\DailyReport;
 use App\Models\DepartmentForm;
 use App\Models\HospitalSetting;
+use App\Models\QcReport;
+use App\Models\QcRun;
 use App\Models\User;
 use App\Services\AnalyticsKpiService;
 use App\Services\CrossDepartmentAuditService;
@@ -250,11 +252,10 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $response->assertStatus(200);
         $response->assertSee('ANL-LAB-04');
         $response->assertSee('SECTION E — LAB OPERATIONS', false);
-        $response->assertSee('SECTION F — QUALITY CONTROL', false);
+        $response->assertSee('Quality Control (Separate)', false);
+        $response->assertSee('ANL-QC-01', false);
         $response->assertSee('SECTION G — LABORATORY INVENTORY', false);
-        $response->assertSee('Blood Glucose');
-        $response->assertSee('Serum Creatinine');
-        $response->assertSee('Sysmex');
+        $response->assertSee('Open Standalone QC Register');
 
         // New day must be clean and empty (all counts zero, dynamic lists empty)
         $response->assertSee('opdPts: 0');
@@ -423,22 +424,22 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $this->assertEquals(1, $savedReport->summary_metrics['calibrated_tests_count']);
         $this->assertEquals(1, $savedReport->summary_metrics['supplies_received_count']);
 
-        // Check show page renders the operational cards
+        // Check show page renders operational & inventory cards without mixing Section F QC into daily report
         $showResponse = $this->actingAs($labUser)->get(route('reports.show', $savedReport));
         $showResponse->assertStatus(200);
         $showResponse->assertSee('Amina Nur');
         $showResponse->assertSee('Urine Culture &amp; Sensitivity', false);
         $showResponse->assertSee('Mindray BS-240');
-        $showResponse->assertSee('Blood Glucose (Fasting / Random)');
         $showResponse->assertSee('CBC Diluent (20L Pack)');
         $showResponse->assertSee('Abdirahman Farah');
+        $showResponse->assertDontSee('Quality Control (QC) &amp; Calibration Register', false);
 
-        // Check print page renders A4 layout
+        // Check print page renders A4 layout without Section F QC
         $printResponse = $this->actingAs($labUser)->get(route('reports.print', $savedReport));
         $printResponse->assertStatus(200);
         $printResponse->assertSee('Section E.1 — Incomplete &amp; Delayed Tests Logbook', false);
-        $printResponse->assertSee('Section F — Quality Control (QC) &amp; Calibration Register', false);
         $printResponse->assertSee('Section G — Laboratory Inventory &amp; Supplies Received Log', false);
+        $printResponse->assertDontSee('Section F — Quality Control (QC) &amp; Calibration Register', false);
     }
 
     public function test_admin_can_update_department_form_selectable_dropdown_options(): void
@@ -469,10 +470,10 @@ class HospitalAnalyticsPlatformTest extends TestCase
     public function test_qc_page_renders_selectable_analyzers_and_fluid_layout(): void
     {
         $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'data_entry']);
-        $response = $this->actingAs($labUser)->get(route('reports.create', ['department' => 'laboratory', 'date' => '2026-11-20']));
+        $response = $this->actingAs($labUser)->get(route('lab.qc.index'));
 
         $response->assertStatus(200);
-        // Verify all 7 requested analyzers are rendered in options
+        // Verify all 7 requested analyzers are rendered
         $response->assertSee('Mindray BA 88A');
         $response->assertSee('Mindray BC5000 CBC Analyzer');
         $response->assertSee('107 Microscope');
@@ -481,11 +482,10 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $response->assertSee('Serology Rotation Mixer');
         $response->assertSee('Coagulometer');
 
-        // Verify fluid table-fixed layout and datalists
-        $response->assertSee('table-fixed');
-        $response->assertSee('id="qc-tests-datalist"', false);
+        // Verify frozen catalog lock & standalone QC datalists
+        $response->assertSee('QC Entry Locked / Frozen', false);
         $response->assertSee('id="qc-corrective-datalist"', false);
-        $response->assertSee('Daily Clinical Chemistry &amp; Hematology QC Register', false);
+        $response->assertSee('ANL-QC-01');
     }
 
     public function test_all_department_print_views_render_comprehensive_a4_details_without_fallback(): void
@@ -2094,7 +2094,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->getContent();
 
         $this->assertSame(1, substr_count($labCreateHtml, 'x-ref="lmsFileInput"'));
-        $this->assertSame(1, substr_count($labCreateHtml, 'id="qc-tests-datalist"'));
+        $this->assertSame(0, substr_count($labCreateHtml, 'id="qc-tests-datalist"'));
 
         // Submit non-zero Laboratory report and verify DB, detail show page, and print/PDF output match completely
         $this->actingAs($admin)->post(route('reports.store'), [
@@ -2338,5 +2338,105 @@ class HospitalAnalyticsPlatformTest extends TestCase
             'shift' => '24-Hour Daily Summary',
             'form_data' => ['section_a_volume' => ['opd_patients' => 0]],
         ])->assertStatus(423)->assertJsonPath('reason', 'submitted_locked');
+    }
+
+    public function test_standalone_qc_report_frozen_until_selected_historical_comparison_30_run_patterns_and_master_report(): void
+    {
+        $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
+
+        // 1. Seed 4 progressive runs for Blood Glucose to test Skewing & Previous Run Comparison auto-text
+        $historicalReadings = [
+            ['date' => '2026-11-10', 'measured' => 0.365],
+            ['date' => '2026-11-11', 'measured' => 0.375],
+            ['date' => '2026-11-12', 'measured' => 0.382],
+        ];
+        foreach ($historicalReadings as $entry) {
+            $this->actingAs($labUser)->post(route('lab.qc.store'), [
+                'report_date' => $entry['date'],
+                'shift_label' => 'Historical Calibration',
+                'runs' => [
+                    [
+                        'test_name' => 'Blood Glucose (Fasting / Random)',
+                        'analyzer' => 'Mindray BA 88A',
+                        'standard_absorption' => 0.385,
+                        'measured_absorption' => $entry['measured'],
+                        'calibrator_lot' => 'CAL-26-01',
+                        'run_at' => $entry['date'].' 08:00:00',
+                    ],
+                ],
+            ])->assertRedirect();
+        }
+
+        // Submit today's run (0.398 vs prior 0.382 on 12 Nov 2026) -> should only contain Blood Glucose + show comparison + skewing
+        $res = $this->actingAs($labUser)->post(route('lab.qc.store'), [
+            'report_date' => '2026-11-13',
+            'shift_label' => 'Morning Standalone QC',
+            'runs' => [
+                [
+                    'test_name' => 'Blood Glucose (Fasting / Random)',
+                    'analyzer' => 'Mindray BA 88A',
+                    'standard_absorption' => 0.385,
+                    'measured_absorption' => 0.398,
+                    'calibrator_lot' => 'CAL-26-02',
+                    'run_at' => '2026-11-13 08:30:00',
+                ],
+            ],
+        ]);
+        $res->assertRedirect();
+
+        $qcReport = QcReport::orderByDesc('id')->firstOrFail();
+        $this->assertCount(1, $qcReport->runs);
+        $latestRun = $qcReport->runs->first();
+        $this->assertStringContainsString('Previous QC run was 0.382 on 12 Nov 2026 and today it is 0.398, which is higher than before', (string) $latestRun->comparison_text);
+        $this->assertSame('skewing', $latestRun->pattern_type);
+
+        // 2. Test Fixed Pattern detection (>= 4 consecutive readings on same side with tight CV) for Serum Creatinine
+        foreach (['2026-11-10' => 0.281, '2026-11-11' => 0.282, '2026-11-12' => 0.281, '2026-11-13' => 0.281] as $d => $val) {
+            $this->actingAs($labUser)->post(route('lab.qc.store'), [
+                'report_date' => $d,
+                'runs' => [[
+                    'test_name' => 'Serum Creatinine (Jaffe Kinetic)',
+                    'analyzer' => 'Mindray BA 88A',
+                    'standard_absorption' => 0.290,
+                    'measured_absorption' => $val,
+                    'run_at' => $d.' 09:00:00',
+                ]],
+            ])->assertRedirect();
+        }
+        $creatRun = QcRun::where('test_name', 'Serum Creatinine (Jaffe Kinetic)')->orderByDesc('id')->firstOrFail();
+        $this->assertSame('fixed_pattern', $creatRun->pattern_type);
+        $this->assertStringContainsString('Following Fixed Pattern', (string) $creatRun->trend_analysis_text);
+
+        // 3. Individual QC Show, Print & PDF exclude non-entered catalog tests
+        $this->actingAs($labUser)->get(route('lab.qc.show', $qcReport))
+            ->assertOk()
+            ->assertSee('Blood Glucose (Fasting / Random)')
+            ->assertSee('Previous QC run was 0.382 on 12 Nov 2026')
+            ->assertDontSee('Direct Bilirubin');
+
+        $this->actingAs($labUser)->get(route('lab.qc.print', $qcReport))
+            ->assertOk()
+            ->assertSee('Standalone QC Report')
+            ->assertSee('Skewing');
+
+        $qcPdf = $this->actingAs($labUser)->get(route('lab.qc.download', $qcReport));
+        $qcPdf->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertTrue(str_starts_with((string) $qcPdf->getContent(), '%PDF-'));
+
+        // 4. Master Comprehensive QC Report lists statuses + reminder naming tests NEVER QC'd before
+        $masterRes = $this->actingAs($labUser)->get(route('lab.qc.master'));
+        $masterRes->assertOk()
+            ->assertSee('Master Comprehensive Quality Control (QC) Report')
+            ->assertSee('Direct Bilirubin')
+            ->assertSee('Alkaline Phosphatase (ALP)')
+            ->assertSee("Catalog Tests Never QC'd Before", false);
+
+        $masterPdf = $this->actingAs($labUser)->get(route('lab.qc.master-download'));
+        $masterPdf->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertTrue(str_starts_with((string) $masterPdf->getContent(), '%PDF-'));
+
+        // 5. Daily Analytics KPI stays completely separated from standalone QC reports
+        $kpis = app(AnalyticsKpiService::class)->getMetricsForPeriod('2026-11-10', '2026-11-15');
+        $this->assertSame(0, $kpis['laboratory']['qc_calibrations']);
     }
 }

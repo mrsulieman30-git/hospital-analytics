@@ -187,8 +187,7 @@ class AnalyticsKpiService
             $totalIncompleteTests += count($secE['incomplete_tests'] ?? []);
             $totalEquipmentIncidents += count($secE['equipment_troubleshooting'] ?? []);
 
-            $secF = $r->form_data['section_f_quality_control'] ?? [];
-            $totalQcCalibrations += count($secF['calibrations'] ?? []);
+            // Standalone Quality Control reports are tracked separately (ANL-QC-01) and excluded from Daily Report analytics.
 
             $secG = $r->form_data['section_g_inventory_supplies'] ?? [];
             $totalSuppliesReceived += count($secG['received_items'] ?? []);

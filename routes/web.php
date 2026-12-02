@@ -6,6 +6,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentReportController;
 use App\Http\Controllers\FormBuilderController;
 use App\Http\Controllers\HospitalSettingsController;
+use App\Http\Controllers\LabQcController;
 use App\Http\Controllers\SopPortalController;
 use App\Http\Controllers\SuperAdminAiController;
 use App\Http\Controllers\UserManagementController;
@@ -47,6 +48,19 @@ Route::middleware('auth')->group(function () {
         Route::post('/{report}/return', [DepartmentReportController::class, 'returnForRevision'])->name('return');
         Route::get('/{report}/print', [DepartmentReportController::class, 'print'])->name('print');
         Route::get('/{report}/download', [DepartmentReportController::class, 'download'])->name('download');
+    });
+
+    // Standalone Laboratory Quality Control (QC) Register & Master Report (Separated from Daily Analytics)
+    Route::prefix('laboratory/qc')->name('lab.qc.')->group(function () {
+        Route::get('/', [LabQcController::class, 'index'])->name('index');
+        Route::post('/preview-analysis', [LabQcController::class, 'previewAnalysis'])->name('preview-analysis');
+        Route::post('/', [LabQcController::class, 'store'])->name('store');
+        Route::get('/master', [LabQcController::class, 'master'])->name('master');
+        Route::get('/master/print', [LabQcController::class, 'masterPrint'])->name('master-print');
+        Route::get('/master/download', [LabQcController::class, 'masterDownload'])->name('master-download');
+        Route::get('/{qcReport}', [LabQcController::class, 'show'])->name('show');
+        Route::get('/{qcReport}/print', [LabQcController::class, 'print'])->name('print');
+        Route::get('/{qcReport}/download', [LabQcController::class, 'download'])->name('download');
     });
 
     // Governance: Audit Trail Explorer

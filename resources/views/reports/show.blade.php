@@ -953,45 +953,7 @@
             </div>
         @endif
 
-        <!-- Section F: Quality Control Calibration Log -->
-        @if(!empty($secF['calibrations']))
-            <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
-                <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                    <h3 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                        Quality Control (QC) &amp; Calibration Register
-                    </h3>
-                    <span class="text-xs font-mono font-bold text-emerald-600">Verified</span>
-                </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-xs text-left">
-                        <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-bold uppercase text-[10px]">
-                            <tr>
-                                <th class="p-2">Clinical Test</th>
-                                <th class="p-2">Analyzer</th>
-                                <th class="p-2 text-center">Std Absorption</th>
-                                <th class="p-2 text-center">Measured Abs</th>
-                                <th class="p-2 text-center">QC Status</th>
-                                <th class="p-2">Calibrated By</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-                            @foreach($secF['calibrations'] as $cal)
-                                <tr>
-                                    <td class="p-2 font-bold">{{ $cal['test_name'] ?? '—' }}</td>
-                                    <td class="p-2 text-slate-500">{{ $cal['analyzer'] ?? '—' }}</td>
-                                    <td class="p-2 text-center font-mono">{{ $cal['standard_absorption'] ?? '—' }}</td>
-                                    <td class="p-2 text-center font-mono font-bold text-brand-primary">{{ $cal['measured_absorption'] ?? '—' }}</td>
-                                    <td class="p-2 text-center"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">{{ strtoupper($cal['qc_status'] ?? 'PASSED') }}</span></td>
-                                    <td class="p-2">{{ $cal['calibrated_by'] ?? '—' }}</td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        @endif
-
-        <!-- Section G: Reagents & Supplies Received Inventory Log -->
+        <!-- Section G: Reagents & Supplies Received Inventory Log (Section F QC is a Separate Standalone Report) -->
         @if(!empty($secG['received_items']))
             <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-xs space-y-3">
                 <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">

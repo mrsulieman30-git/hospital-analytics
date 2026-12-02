@@ -575,22 +575,22 @@
                 </div>
             </div>
 
-            <!-- Lab Card 3: QC & Calibrations -->
+            <!-- Lab Card 3: Supplies & Outside Share (Standalone QC separated) -->
             <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between">
                 <div class="flex items-center justify-between">
                     <span class="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        Quality Control & QC
+                        Supplies &amp; External Referral
                     </span>
                     <div class="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-500 flex items-center justify-center">
-                        <i data-lucide="shield-check" class="w-4 h-4"></i>
+                        <i data-lucide="package-check" class="w-4 h-4"></i>
                     </div>
                 </div>
                 <div class="my-2">
                     <div class="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                        {{ $metrics['laboratory']['qc_calibrations'] }}
+                        {{ $metrics['laboratory']['supplies_received'] }}
                     </div>
                     <div class="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
-                        Equipment calibrations & QC runs verified
+                        Reagent consignments stocked &bull; B2B Share: {{ $metrics['laboratory']['b2b_partner_share_percent'] }}%
                     </div>
                 </div>
                 <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
@@ -837,11 +837,19 @@
                     </a>
 
                     @if($userDepartmentSlug === 'laboratory')
-                        <a href="{{ route('reports.create', ['department' => 'laboratory', 'section' => 'quality-control']) }}" 
+                        <a href="{{ route('lab.qc.index') }}"
                            class="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs font-bold text-slate-900 dark:text-white hover:bg-slate-900 hover:text-white dark:hover:bg-slate-700 transition group">
                             <span class="flex items-center space-x-2">
                                 <i data-lucide="flask-conical" class="w-4 h-4 text-purple-500 group-hover:text-white"></i>
-                                <span>QC & Calibration Log</span>
+                                <span>Standalone QC Report</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 group-hover:text-white"></i>
+                        </a>
+                        <a href="{{ route('lab.qc.master') }}"
+                           class="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs font-bold text-slate-900 dark:text-white hover:bg-slate-900 hover:text-white dark:hover:bg-slate-700 transition group">
+                            <span class="flex items-center space-x-2">
+                                <i data-lucide="file-spreadsheet" class="w-4 h-4 text-indigo-500 group-hover:text-white"></i>
+                                <span>Master Comprehensive QC Report</span>
                             </span>
                             <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 group-hover:text-white"></i>
                         </a>

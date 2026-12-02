@@ -121,6 +121,16 @@
                             <i data-lucide="flask-conical" class="w-4 h-4" style="color: var(--hc-purple);"></i>
                             <span x-text="$store.app.t('laboratory', 'Laboratory')">Laboratory</span>
                         </a>
+                        <a href="{{ route('lab.qc.index') }}"
+                           class="dropdown-item" @click="open = false">
+                            <i data-lucide="shield-check" class="w-4 h-4" style="color: var(--hc-brand);"></i>
+                            <span>Lab Quality Control (QC)</span>
+                        </a>
+                        <a href="{{ route('lab.qc.master') }}"
+                           class="dropdown-item" @click="open = false">
+                            <i data-lucide="file-spreadsheet" class="w-4 h-4" style="color: var(--hc-info);"></i>
+                            <span>Master QC Report</span>
+                        </a>
                     @endif
                     @if($canSeeAllDepartments || ($user && $user->department === 'emergency'))
                         <a href="{{ route('reports.create', ['department' => 'emergency']) }}"

@@ -1723,14 +1723,14 @@ function laboratoryReportForm() {
                     <span class="status-dot status-dot-warning"></span>
                     <span x-text="incompleteTests.length + ' Incomplete'"></span>
                 </div>
-                <div class="hc-badge hc-badge-success text-xs py-0.5" title="Quality control calibrations passed">
-                    <span class="status-dot status-dot-success"></span>
-                    <span x-text="qcPassedCount + '/' + calibrations.length + ' QC Pass'"></span>
-                </div>
                 <div class="hc-badge hc-badge-brand text-xs py-0.5" title="Supplies received today">
                     <span class="status-dot status-dot-brand"></span>
                     <span x-text="receivedSupplies.length + ' Supplies'"></span>
                 </div>
+                <a href="{{ route('lab.qc.index') }}" class="hc-badge hc-badge-purple text-xs py-0.5 hover:opacity-85 transition" title="Open Separate Standalone QC Report">
+                    <i data-lucide="flask-conical" class="w-3 h-3"></i>
+                    <span>Standalone QC Portal &rarr;</span>
+                </a>
             </div>
         </div>
 
@@ -1755,15 +1755,14 @@ function laboratoryReportForm() {
                       x-text="incompleteTests.length + ' pending'"></span>
             </button>
 
-            <button type="button" @click="setSection('quality-control')"
-                    class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
-                    :style="activeSection === 'quality-control' ? 'background: var(--color-primary); color: #FFFFFF;' : 'color: var(--hc-text-muted); background: var(--hc-surface-alt);'">
-                <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i>
-                <span x-text="$store.app.t('quality_control', 'Quality Control & Calibration')">Quality Control</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded"
-                      :style="activeSection === 'quality-control' ? 'background: rgba(255,255,255,0.25); color: #FFFFFF;' : 'background: var(--hc-surface); color: var(--hc-text-muted);'"
-                      x-text="qcPassedCount + '/' + calibrations.length + ' pass'"></span>
-            </button>
+            <a href="{{ route('lab.qc.index') }}"
+               class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
+               style="color: var(--hc-text-muted); background: var(--hc-surface-alt);"
+               title="Open Separate Standalone QC Report">
+                <i data-lucide="flask-conical" class="w-3.5 h-3.5 text-purple-500"></i>
+                <span x-text="$store.app.t('quality_control', 'Quality Control (Separate)')">Quality Control (Separate)</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-600 dark:text-purple-300 font-bold">ANL-QC-01 &rarr;</span>
+            </a>
 
             <button type="button" @click="setSection('inventory')"
                     class="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap cursor-pointer"
@@ -1885,22 +1884,7 @@ function laboratoryReportForm() {
             </div>
         </template>
 
-        <!-- Section F: Quality Control -->
-        <template x-for="(cal, idx) in calibrations" :key="'f-cal-'+idx">
-            <div>
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][test_name]`" :value="cal.test_name">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][analyzer]`" :value="cal.analyzer">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][standard_absorption]`" :value="cal.standard_absorption">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][measured_absorption]`" :value="cal.measured_absorption">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][calibrator_lot]`" :value="cal.calibrator_lot">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][qc_status]`" :value="cal.qc_status">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][calibrated_by]`" :value="cal.calibrated_by">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][calibration_date]`" :value="cal.calibration_date">
-                <input type="hidden" :name="`form_data[section_f_quality_control][calibrations][${idx}][corrective_action]`" :value="cal.corrective_action">
-            </div>
-        </template>
-
-        <!-- Section G: Inventory & Received Supplies -->
+        <!-- Section G: Inventory & Received Supplies (Section F Quality Control is a Separate Report: ANL-QC-01) -->
         <template x-for="(inv, idx) in receivedSupplies" :key="'g-inv-'+idx">
             <div>
                 <input type="hidden" :name="`form_data[section_g_inventory_supplies][received_items][${idx}][item_name]`" :value="inv.item_name">
@@ -2301,21 +2285,21 @@ function laboratoryReportForm() {
                                 </div>
                             </div>
 
-                            <!-- Quality Control -->
+                            <!-- B2B Partners & NIL Reagents -->
                             <div class="p-4 space-y-2 text-xs">
-                                <span class="font-bold uppercase tracking-wider text-[var(--hc-text)]">MODULE 3: QUALITY CONTROL</span>
+                                <span class="font-bold uppercase tracking-wider text-[var(--hc-text)]">MODULE 3: REFERRAL &amp; NIL REAGENTS</span>
                                 <div class="space-y-1">
                                     <div class="flex items-center justify-between py-1 border-b border-[var(--hc-border)]">
-                                        <span>QC Passed:</span>
-                                        <span class="font-bold font-mono text-[var(--hc-success)]" x-text="qcPassedCount"></span>
+                                        <span>B2B Partner Clinics:</span>
+                                        <span class="font-bold font-mono text-[var(--color-primary)]" x-text="partners.length + ' partners'"></span>
                                     </div>
                                     <div class="flex items-center justify-between py-1 border-b border-[var(--hc-border)]">
-                                        <span>QC Calibration Drift:</span>
-                                        <span class="font-bold font-mono text-[var(--hc-warning)]" x-text="qcDriftCount"></span>
+                                        <span>NIL Reagents:</span>
+                                        <span class="font-bold font-mono text-[var(--hc-danger)]" x-text="nilItems.length + ' items'"></span>
                                     </div>
                                     <div class="flex items-center justify-between py-1">
-                                        <span>QC Out of Control:</span>
-                                        <span class="font-bold font-mono text-[var(--hc-danger)]" x-text="qcFailedCount"></span>
+                                        <span>Sample Rejections:</span>
+                                        <span class="font-bold font-mono text-[var(--hc-warning)]" x-text="sampleRejections"></span>
                                     </div>
                                 </div>
                             </div>

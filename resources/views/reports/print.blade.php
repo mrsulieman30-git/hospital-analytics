@@ -1472,46 +1472,7 @@
                 </table>
             @endif
 
-            <!-- Laboratory Section F: Quality Control Calibration -->
-            @php
-                $secF = $report->form_data['section_f_quality_control']['calibrations'] ?? [];
-            @endphp
-            @if(!empty($secF))
-                <div class="section-banner">
-                    <span>Section F — Quality Control (QC) &amp; Calibration Register</span>
-                    <span>Diiwaanka Cabirka Tayada</span>
-                </div>
-                <table class="booktabs-table">
-                    <thead>
-                        <tr>
-                            <th>Clinical Test</th>
-                            <th>Analyzer</th>
-                            <th style="text-align: center;">Standard Abs</th>
-                            <th style="text-align: center;">Measured Abs</th>
-                            <th style="text-align: center;">Lot #</th>
-                            <th style="text-align: center;">QC Status</th>
-                            <th>Technologist</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach($secF as $cal)
-                            <tr>
-                                <td><strong>{{ $cal['test_name'] ?? '—' }}</strong></td>
-                                <td>{{ $cal['analyzer'] ?? '—' }}</td>
-                                <td style="text-align: center; font-family: monospace;">{{ $cal['standard_absorption'] ?? '—' }}</td>
-                                <td style="text-align: center; font-family: monospace; font-weight: bold; color: #124E78;">{{ $cal['measured_absorption'] ?? '—' }}</td>
-                                <td style="text-align: center; font-family: monospace; font-size: 7.5pt;">{{ $cal['calibrator_lot'] ?? '—' }}</td>
-                                <td style="text-align: center; font-weight: bold; color: {{ strtolower($cal['qc_status'] ?? '') === 'passed' ? '#10B981' : '#C81D25' }};">
-                                    {{ strtoupper($cal['qc_status'] ?? 'PASSED') }}
-                                </td>
-                                <td>{{ $cal['calibrated_by'] ?? '—' }}</td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            @endif
-
-            <!-- Laboratory Section G: Supplies Received Log -->
+            <!-- Laboratory Section G: Supplies Received Log (Section F QC is a Separate Standalone Report) -->
             @php
                 $secG = $report->form_data['section_g_inventory_supplies']['received_items'] ?? [];
             @endphp
