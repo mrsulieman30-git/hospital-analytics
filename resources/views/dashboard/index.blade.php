@@ -1663,7 +1663,8 @@
                 <span class="text-[11px] font-mono text-slate-400">Sheets for {{ $targetAuditDate }}</span>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
+            <div class="dashboard-kpi-grid grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5"
+                 @click="window.dispatchEvent(new CustomEvent('dashboard-card-expand', { detail: { target: $event.target, container: $el } }))">
                 @foreach($departments as $dept)
                     @php
                         $sub = $dailySubmissions->get($dept->slug);
@@ -1689,8 +1690,16 @@
                                 $subVal = number_format($recConsults) . ' consults';
                             }
                         }
+                        $stationActionUrl = $sub ? route('reports.show', $sub) : route('reports.create', ['department' => $dept->slug]);
+                        $stationActionLabel = $sub ? 'Inspect Official Sheet' : 'Start Shift Report';
                     @endphp
-                    <div class="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between gap-2 hover:border-brand-primary/50 transition">
+                    <div data-station-card="1"
+                         data-card-title="{{ $dept->name_en }} Station ({{ $targetAuditDate }})"
+                         data-card-badge="{{ $sub ? strtoupper($sub->status) : 'PENDING' }}"
+                         data-action-url="{{ $stationActionUrl }}"
+                         data-action-label="{{ $stationActionLabel }}"
+                         data-extra-detail="{{ $sub ? ('Lead: ' . ($sub->lead_staff_name ?: 'Staff') . ' • Shift: ' . $sub->shift) : 'No report submitted yet for ' . $targetAuditDate }}"
+                         class="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between gap-2 transition">
                         <div class="flex items-center justify-between gap-1">
                             <span class="text-xs font-bold text-slate-900 dark:text-white truncate">{{ $dept->name_en }}</span>
                             @if($sub)
@@ -3049,6 +3058,8 @@ document.addEventListener('DOMContentLoaded', () => {
         cardValue: '',
         cardBadge: '',
         cardLines: [],
+        cardActionUrl: '',
+        cardActionLabel: '',
         init() {
             window.addEventListener('dashboard-card-expand', (ev) => {
                 const rawTarget = ev.detail?.target;
@@ -3059,16 +3070,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 const card = rawTarget.closest('.dashboard-kpi-grid > div, .water-card');
                 if (!card || !container.contains(card)) return;
 
-                const titleEl = card.querySelector('span.uppercase, h3, h4');
+                const customTitle = card.dataset.cardTitle || '';
+                const customBadge = card.dataset.cardBadge || '';
+                const extraDetail = card.dataset.extraDetail || '';
+                this.cardActionUrl = card.dataset.actionUrl || '';
+                this.cardActionLabel = card.dataset.actionLabel || 'Open';
+
+                const titleEl = card.querySelector('span.uppercase, h3, h4, .text-xs.font-bold');
                 const valEl = card.querySelector('.text-2xl, .text-3xl, .text-lg');
                 const badgeEl = card.querySelector('.rounded-full, .hc-badge');
 
-                this.cardTitle = titleEl ? titleEl.innerText.trim() : 'KPI Details';
+                this.cardTitle = customTitle || (titleEl ? titleEl.innerText.trim() : 'KPI Details');
                 this.cardValue = valEl ? valEl.innerText.trim() : '';
-                this.cardBadge = (badgeEl && !badgeEl.contains(titleEl)) ? badgeEl.innerText.trim() : '';
+                this.cardBadge = customBadge || ((badgeEl && !badgeEl.contains(titleEl)) ? badgeEl.innerText.trim() : '');
 
                 const seen = new Set([this.cardTitle, this.cardValue, this.cardBadge].filter(Boolean));
                 const extracted = [];
+                if (extraDetail) {
+                    extracted.push(extraDetail);
+                    seen.add(extraDetail);
+                }
                 card.querySelectorAll('div, p, span, strong, td').forEach((el) => {
                     if (el.children.length > 1) return;
                     const txt = (el.innerText || '').trim().replace(/\s+/g, ' ');
@@ -3129,7 +3150,12 @@ document.addEventListener('DOMContentLoaded', () => {
             </template>
         </div>
 
-        <div class="flex justify-end pt-1">
+        <div class="flex justify-end gap-2 pt-1">
+            <template x-if="cardActionUrl">
+                <a :href="cardActionUrl"
+                   class="px-4 py-1.5 rounded-xl text-xs font-bold bg-brand-primary text-white hover:opacity-90 transition cursor-pointer"
+                   x-text="cardActionLabel || 'Open'"></a>
+            </template>
             <button type="button" @click="expandedOpen = false"
                     class="px-4 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white dark:bg-white dark:text-slate-900 cursor-pointer">
                 Close

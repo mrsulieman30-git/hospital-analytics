@@ -86,10 +86,10 @@
 
     <!-- MOBILE BACKGROUND LARGE LOGO (Visible only behind login on mobile screens) -->
     <div id="mobile-bg-logo"
-         class="fixed inset-0 flex items-center justify-center pointer-events-none lg:hidden z-0 overflow-hidden">
-        <img src="{{ asset($logoRel) }}"
+         class="fixed inset-0 flex items-center justify-center pointer-events-none lg:hidden z-0 overflow-hidden px-4">
+        <img src="{{ asset($logoRel) }}?v=2"
              alt="{{ $hospital->hospital_name ?? 'Kaafi Hospitals' }}"
-             class="w-80 h-80 sm:w-96 sm:h-96 object-contain opacity-[0.14] select-none">
+             class="w-[90vw] max-w-[440px] h-auto object-contain opacity-[0.16] select-none">
     </div>
 
     <!-- TOP BAR: Hospital Label & Optional Light / Dark Mode Switch -->
@@ -126,15 +126,15 @@
             <!-- Solid Accent Top Strip Inherited from Logo -->
             <div class="lg:col-span-12 h-1.5 w-full" style="background-color: var(--color-accent);"></div>
 
-            <!-- DESKTOP LEFT PANEL: Solid Brand Primary Background + Large Logo -->
+            <!-- DESKTOP LEFT PANEL: Solid Brand Primary Background + Full-Fill Large Logo -->
             <div id="desktop-large-logo-panel"
-                 class="hidden lg:flex lg:col-span-6 flex-col items-center justify-center text-center p-10 text-white"
+                 class="hidden lg:flex lg:col-span-6 flex-col items-center justify-center text-center p-8 text-white"
                  style="background-color: var(--color-primary);">
 
-                <div class="w-56 h-56 rounded-3xl bg-white p-6 flex items-center justify-center shadow-lg mb-6">
-                    <img src="{{ asset($logoRel) }}"
+                <div class="w-full max-w-[380px] rounded-2xl bg-white px-4 py-3.5 flex items-center justify-center shadow-lg mb-6">
+                    <img src="{{ asset($logoRel) }}?v=2"
                          alt="{{ $hospital->hospital_name ?? 'Kaafi Hospitals' }}"
-                         class="w-full h-full object-contain">
+                         class="w-full h-auto max-h-48 object-contain">
                 </div>
 
                 <h1 class="text-2xl font-black tracking-tight text-white">

@@ -65,9 +65,9 @@
         <div class="flex items-center justify-start lg:flex-1 min-w-0">
             <a href="{{ route('dashboard') }}" class="flex items-center gap-2 shrink-0 min-w-0 text-decoration-none">
                 @if(!empty($hospital->logo_path))
-                    <img src="{{ asset($hospital->logo_path) }}"
+                    <img src="{{ asset($hospital->logo_path) }}?v=2"
                          alt="{{ $hospital->hospital_name }}"
-                         class="h-8 w-auto object-contain shrink-0">
+                         class="h-11 w-auto max-w-[165px] object-contain shrink-0 dark:bg-white/95 dark:px-1.5 dark:py-0.5 dark:rounded">
                 @else
                     <div class="w-8 h-8 rounded bg-brand-primary text-white flex items-center justify-center font-bold text-sm shrink-0"
                          style="border-radius: 6px;">

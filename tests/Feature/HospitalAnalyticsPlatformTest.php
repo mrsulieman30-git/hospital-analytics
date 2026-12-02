@@ -2664,6 +2664,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $loginRes = $this->get(route('login'));
         $loginRes->assertOk()
             ->assertSee('desktop-large-logo-panel', false)
+            ->assertSee('max-w-[380px]', false)
             ->assertSee('mobile-bg-logo', false)
             ->assertSee('login-theme-toggle', false)
             ->assertSee('--color-primary', false)
@@ -2674,11 +2675,12 @@ class HospitalAnalyticsPlatformTest extends TestCase
 
         $admin = User::where('role', 'admin')->firstOrFail();
 
-        // 2. Admin Dashboard renders centered categorized topnav, single opposite-language flag switcher, overflow-x-clip, water cards, and global red cursor halo
+        // 2. Admin Dashboard renders centered categorized topnav, enlarged navbar logo, single opposite-language flag switcher, overflow-x-clip, expandable station water cards, and global red cursor halo
         $dashRes = $this->actingAs($admin)->get(route('dashboard'));
         $dashRes->assertOk()
             ->assertSee('Reports &amp; Audit', false)
             ->assertSee('hidden lg:flex items-center justify-center gap-1 shrink-0', false)
+            ->assertSee('data-station-card="1"', false)
             ->assertSee('overflow-x-clip', false)
             ->assertSee('dashboard-kpi-grid', false)
             ->assertSee('water-modal-backdrop', false)
