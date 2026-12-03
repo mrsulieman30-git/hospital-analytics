@@ -1,55 +1,6 @@
 {{-- =========================================================================
-     TAB 2: LAB OPERATIONS & SHIFT HANDOVER (TYPELESS & MINIMALIST)
+     TAB 2: LAB OPERATIONS & SHIFT HANDOVER (PRESETS + INLINE CUSTOM TYPING)
      ========================================================================= --}}
-@php
-    $labAnalyzers = $departmentForm?->dropdown_options['analyzers'] ?? [
-        'Mindray BA 88A',
-        'Mindray BC5000 CBC Analyzer',
-        '107 Microscope',
-        'Getein 1160 Hormones Analyzer',
-        'Finecare Plus Hormones Analyzer',
-        'Serology Rotation Mixer',
-        'Coagulometer',
-        'Mindray BS-240',
-        'Sysmex XP-300',
-        'ISE Electrolyte Pro',
-    ];
-    $labDelayReasons = $departmentForm?->dropdown_options['delay_reasons'] ?? [
-        'Reagent lot calibration in progress',
-        'Hemolyzed sample requiring recollection',
-        'Lipemic / clotted sample recollection',
-        'Specimen dilution required due to high concentration',
-        'Incubation in progress',
-        'Routine maintenance / wash cycle in progress',
-        'Confirmatory manual microscopy required',
-        'Awaiting referral partner run',
-        'Awaiting clinical doctor clarification',
-    ];
-    $labActions = [
-        'Call ward nurse for specimen redraw',
-        'Dilute 1:5 with saline and re-run on analyzer',
-        'Read culture plate at next interval',
-        'Dispatch specimen to referral partner lab',
-        'Prioritize on immediate next batch run',
-        'Doctor contacted for urgent clinical confirmation',
-    ];
-    $equipmentCommonIssues = [
-        'Sample probe needle clot alarm',
-        'Photometer absorption baseline drift',
-        'Optical lamp intensity calibration error',
-        'Reagent aspiration air bubble trapped',
-        'Waste drain sensor blockage alert',
-        'Power fluctuation / system cold reboot performed',
-    ];
-    $equipmentCommonActions = [
-        'Probe de-proteinized with hypochlorite & back-flushed',
-        'Cuvette wheel washed and photometer zeroed',
-        'Reagent line primed & fluid tubing de-bubbled',
-        'Electrode conditioned and 2-point calibration run',
-        'Routine weekly decontamination completed',
-    ];
-@endphp
-
 <div class="space-y-5">
 
     {{-- 1. TYPELESS SHIFT HANDOVER & OPERATIONAL NOTES --}}
@@ -355,34 +306,116 @@
                                 </td>
 
                                 <td>
-                                    <select x-model="inc.reason" class="hc-input hc-select text-xs">
-                                        <option value="">-- Select Reason --</option>
-                                        <option x-show="inc.reason && !{{ json_encode($labDelayReasons) }}.includes(inc.reason)" :value="inc.reason" x-text="inc.reason"></option>
-                                        @foreach($labDelayReasons as $reason)
-                                            <option value="{{ $reason }}">{{ $reason }}</option>
-                                        @endforeach
-                                    </select>
+                                    <div x-show="!inc._edit_reason" class="flex items-center gap-1">
+                                        <select :value="inc.reason || ''"
+                                                @change="onOpsSelectChange(inc, 'reason', '_edit_reason', $event.target.value)"
+                                                class="hc-input hc-select text-xs flex-1 min-w-0">
+                                            <option value="">-- Select Reason --</option>
+                                            <option x-show="inc.reason && !opsDelayReasons.includes(inc.reason)" :value="inc.reason" x-text="inc.reason"></option>
+                                            <template x-for="rs in opsDelayReasons" :key="'dr-'+rs">
+                                                <option :value="rs" :selected="inc.reason === rs" x-text="rs"></option>
+                                            </template>
+                                            <option value="__custom__">+ Type Custom Reason...</option>
+                                        </select>
+                                        <button type="button"
+                                                @click="inc._edit_reason = true; $nextTick(() => $el.closest('td').querySelector('input')?.focus())"
+                                                class="btn btn-secondary btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Type custom delay reason & save for future shifts">
+                                            <i data-lucide="pencil" class="w-3 h-3"></i>
+                                        </button>
+                                    </div>
+                                    <div x-show="inc._edit_reason" x-cloak class="flex items-center gap-1">
+                                        <input type="text"
+                                               x-model="inc.reason"
+                                               @input="performAutosave()"
+                                               @keydown.enter.prevent="saveOpsCustomValue(inc, 'reason', '_edit_reason', 'delay_reasons', true)"
+                                               @blur="saveOpsCustomValue(inc, 'reason', '_edit_reason', 'delay_reasons', false)"
+                                               class="hc-input text-xs flex-1 min-w-0"
+                                               placeholder="Type custom reason...">
+                                        <button type="button"
+                                                @click="saveOpsCustomValue(inc, 'reason', '_edit_reason', 'delay_reasons', true)"
+                                                class="btn btn-primary btn-xs px-2 py-1.5 font-bold shrink-0"
+                                                title="Save to reusable list">Save</button>
+                                        <button type="button"
+                                                @click="inc._edit_reason = false"
+                                                class="btn btn-ghost btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Back to list">&times;</button>
+                                    </div>
                                 </td>
 
                                 <td>
-                                    <select x-model="inc.status" class="hc-input hc-select text-xs font-semibold">
-                                        <option value="In Progress">In Progress</option>
-                                        <option value="In Incubation">In Incubation</option>
-                                        <option value="Awaiting Redraw">Awaiting Redraw</option>
-                                        <option value="Pending Dilution">Pending Dilution</option>
-                                        <option value="Referred to Partner">Referred to Partner</option>
-                                        <option value="Doctor Clarification">Doctor Clarification</option>
-                                    </select>
+                                    <div x-show="!inc._edit_status" class="flex items-center gap-1">
+                                        <select :value="inc.status || ''"
+                                                @change="onOpsSelectChange(inc, 'status', '_edit_status', $event.target.value)"
+                                                class="hc-input hc-select text-xs font-semibold flex-1 min-w-0">
+                                            <option x-show="inc.status && !opsStatuses.includes(inc.status)" :value="inc.status" x-text="inc.status"></option>
+                                            <template x-for="st in opsStatuses" :key="'st-'+st">
+                                                <option :value="st" :selected="inc.status === st" x-text="st"></option>
+                                            </template>
+                                            <option value="__custom__">+ Type Custom Status...</option>
+                                        </select>
+                                        <button type="button"
+                                                @click="inc._edit_status = true; $nextTick(() => $el.closest('td').querySelector('input')?.focus())"
+                                                class="btn btn-secondary btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Type custom Current Status (auto-saves)">
+                                            <i data-lucide="pencil" class="w-3 h-3"></i>
+                                        </button>
+                                    </div>
+                                    <div x-show="inc._edit_status" x-cloak class="flex items-center gap-1">
+                                        <input type="text"
+                                               x-model="inc.status"
+                                               @input="performAutosave()"
+                                               @keydown.enter.prevent="saveOpsCustomValue(inc, 'status', '_edit_status', 'incomplete_statuses', true)"
+                                               @blur="saveOpsCustomValue(inc, 'status', '_edit_status', 'incomplete_statuses', false)"
+                                               class="hc-input text-xs font-semibold flex-1 min-w-0"
+                                               placeholder="Type custom status...">
+                                        <button type="button"
+                                                @click="saveOpsCustomValue(inc, 'status', '_edit_status', 'incomplete_statuses', true)"
+                                                class="btn btn-primary btn-xs px-2 py-1.5 font-bold shrink-0"
+                                                title="Save custom status">Save</button>
+                                        <button type="button"
+                                                @click="inc._edit_status = false"
+                                                class="btn btn-ghost btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Back to list">&times;</button>
+                                    </div>
                                 </td>
 
                                 <td>
-                                    <select x-model="inc.action_required" class="hc-input hc-select text-xs">
-                                        <option value="">-- Select Action --</option>
-                                        <option x-show="inc.action_required && !{{ json_encode($labActions) }}.includes(inc.action_required)" :value="inc.action_required" x-text="inc.action_required"></option>
-                                        @foreach($labActions as $act)
-                                            <option value="{{ $act }}">{{ $act }}</option>
-                                        @endforeach
-                                    </select>
+                                    <div x-show="!inc._edit_action" class="flex items-center gap-1">
+                                        <select :value="inc.action_required || ''"
+                                                @change="onOpsSelectChange(inc, 'action_required', '_edit_action', $event.target.value)"
+                                                class="hc-input hc-select text-xs flex-1 min-w-0">
+                                            <option value="">-- Select Action --</option>
+                                            <option x-show="inc.action_required && !opsActions.includes(inc.action_required)" :value="inc.action_required" x-text="inc.action_required"></option>
+                                            <template x-for="act in opsActions" :key="'act-'+act">
+                                                <option :value="act" :selected="inc.action_required === act" x-text="act"></option>
+                                            </template>
+                                            <option value="__custom__">+ Type Custom Action...</option>
+                                        </select>
+                                        <button type="button"
+                                                @click="inc._edit_action = true; $nextTick(() => $el.closest('td').querySelector('input')?.focus())"
+                                                class="btn btn-secondary btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Type custom Action Required (auto-saves)">
+                                            <i data-lucide="pencil" class="w-3 h-3"></i>
+                                        </button>
+                                    </div>
+                                    <div x-show="inc._edit_action" x-cloak class="flex items-center gap-1">
+                                        <input type="text"
+                                               x-model="inc.action_required"
+                                               @input="performAutosave()"
+                                               @keydown.enter.prevent="saveOpsCustomValue(inc, 'action_required', '_edit_action', 'action_required_options', true)"
+                                               @blur="saveOpsCustomValue(inc, 'action_required', '_edit_action', 'action_required_options', false)"
+                                               class="hc-input text-xs flex-1 min-w-0"
+                                               placeholder="Type action required...">
+                                        <button type="button"
+                                                @click="saveOpsCustomValue(inc, 'action_required', '_edit_action', 'action_required_options', true)"
+                                                class="btn btn-primary btn-xs px-2 py-1.5 font-bold shrink-0"
+                                                title="Save custom action">Save</button>
+                                        <button type="button"
+                                                @click="inc._edit_action = false"
+                                                class="btn btn-ghost btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Back to list">&times;</button>
+                                    </div>
                                 </td>
 
                                 <td class="text-center">
@@ -429,6 +462,11 @@
                         class="btn btn-secondary btn-xs text-[11px]">
                     + Air Bubble
                 </button>
+                <button type="button"
+                        @click="addEquipmentPreset('Centrifuge', 'Centrifuge rotor imbalance / vibration error', 'Centrifuge rotor balanced, buckets inspected & lid latch verified')"
+                        class="btn btn-secondary btn-xs text-[11px]">
+                    + Centrifuge
+                </button>
                 <button type="button" @click="addEquipmentIssue()" class="btn btn-primary btn-xs font-bold">
                     <i data-lucide="wrench" class="w-3.5 h-3.5"></i>
                     <span>Report Equipment Issue</span>
@@ -461,39 +499,119 @@
                         <template x-for="(eq, idx) in equipmentIssues" :key="'eq-'+idx">
                             <tr>
                                 <td>
-                                    <select x-model="eq.equipment_name" class="hc-input hc-select text-xs font-semibold">
-                                        <option value="">-- Select Analyzer --</option>
-                                        <option x-show="eq.equipment_name && !{{ json_encode($labAnalyzers) }}.includes(eq.equipment_name)" :value="eq.equipment_name" x-text="eq.equipment_name"></option>
-                                        @foreach($labAnalyzers as $analyzer)
-                                            <option value="{{ $analyzer }}">{{ $analyzer }}</option>
-                                        @endforeach
-                                    </select>
+                                    <div x-show="!eq._edit_name" class="flex items-center gap-1">
+                                        <select :value="eq.equipment_name || ''"
+                                                @change="onOpsSelectChange(eq, 'equipment_name', '_edit_name', $event.target.value)"
+                                                class="hc-input hc-select text-xs font-semibold flex-1 min-w-0">
+                                            <option value="">-- Select Instrument --</option>
+                                            <option x-show="eq.equipment_name && !opsAnalyzers.includes(eq.equipment_name)" :value="eq.equipment_name" x-text="eq.equipment_name"></option>
+                                            <template x-for="inst in opsAnalyzers" :key="'inst-'+inst">
+                                                <option :value="inst" :selected="eq.equipment_name === inst" x-text="inst"></option>
+                                            </template>
+                                            <option value="__custom__">+ Type Custom Instrument...</option>
+                                        </select>
+                                        <button type="button"
+                                                @click="eq._edit_name = true; $nextTick(() => $el.closest('td').querySelector('input')?.focus())"
+                                                class="btn btn-secondary btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Type custom instrument">
+                                            <i data-lucide="pencil" class="w-3 h-3"></i>
+                                        </button>
+                                    </div>
+                                    <div x-show="eq._edit_name" x-cloak class="flex items-center gap-1">
+                                        <input type="text"
+                                               x-model="eq.equipment_name"
+                                               @input="performAutosave()"
+                                               @keydown.enter.prevent="saveOpsCustomValue(eq, 'equipment_name', '_edit_name', 'analyzers', true)"
+                                               @blur="saveOpsCustomValue(eq, 'equipment_name', '_edit_name', 'analyzers', false)"
+                                               class="hc-input text-xs font-semibold flex-1 min-w-0"
+                                               placeholder="Type instrument name...">
+                                        <button type="button"
+                                                @click="saveOpsCustomValue(eq, 'equipment_name', '_edit_name', 'analyzers', true)"
+                                                class="btn btn-primary btn-xs px-2 py-1.5 font-bold shrink-0">Save</button>
+                                        <button type="button"
+                                                @click="eq._edit_name = false"
+                                                class="btn btn-ghost btn-xs px-1.5 py-1.5 shrink-0">&times;</button>
+                                    </div>
                                 </td>
 
                                 <td>
-                                    <select x-model="eq.issue_description" class="hc-input hc-select text-xs">
-                                        <option value="">-- Select Issue --</option>
-                                        <option x-show="eq.issue_description && !{{ json_encode($equipmentCommonIssues) }}.includes(eq.issue_description)" :value="eq.issue_description" x-text="eq.issue_description"></option>
-                                        @foreach($equipmentCommonIssues as $iss)
-                                            <option value="{{ $iss }}">{{ $iss }}</option>
-                                        @endforeach
-                                    </select>
+                                    <div x-show="!eq._edit_issue" class="flex items-center gap-1">
+                                        <select :value="eq.issue_description || ''"
+                                                @change="onOpsSelectChange(eq, 'issue_description', '_edit_issue', $event.target.value)"
+                                                class="hc-input hc-select text-xs flex-1 min-w-0">
+                                            <option value="">-- Select Issue / Error --</option>
+                                            <option x-show="eq.issue_description && !opsEquipmentIssues.includes(eq.issue_description)" :value="eq.issue_description" x-text="eq.issue_description"></option>
+                                            <template x-for="iss in opsEquipmentIssues" :key="'iss-'+iss">
+                                                <option :value="iss" :selected="eq.issue_description === iss" x-text="iss"></option>
+                                            </template>
+                                            <option value="__custom__">+ Type Issue / Error Code...</option>
+                                        </select>
+                                        <button type="button"
+                                                @click="eq._edit_issue = true; $nextTick(() => $el.closest('td').querySelector('input')?.focus())"
+                                                class="btn btn-secondary btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Type custom Issue / Error message (auto-saves)">
+                                            <i data-lucide="pencil" class="w-3 h-3"></i>
+                                        </button>
+                                    </div>
+                                    <div x-show="eq._edit_issue" x-cloak class="flex items-center gap-1">
+                                        <input type="text"
+                                               x-model="eq.issue_description"
+                                               @input="performAutosave()"
+                                               @keydown.enter.prevent="saveOpsCustomValue(eq, 'issue_description', '_edit_issue', 'equipment_issues', true)"
+                                               @blur="saveOpsCustomValue(eq, 'issue_description', '_edit_issue', 'equipment_issues', false)"
+                                               class="hc-input text-xs flex-1 min-w-0"
+                                               placeholder="Type issue or error code...">
+                                        <button type="button"
+                                                @click="saveOpsCustomValue(eq, 'issue_description', '_edit_issue', 'equipment_issues', true)"
+                                                class="btn btn-primary btn-xs px-2 py-1.5 font-bold shrink-0">Save</button>
+                                        <button type="button"
+                                                @click="eq._edit_issue = false"
+                                                class="btn btn-ghost btn-xs px-1.5 py-1.5 shrink-0">&times;</button>
+                                    </div>
                                 </td>
 
                                 <td>
-                                    <select x-model="eq.troubleshooting_action" class="hc-input hc-select text-xs">
-                                        <option value="">-- Select Resolution --</option>
-                                        <option x-show="eq.troubleshooting_action && !{{ json_encode($equipmentCommonActions) }}.includes(eq.troubleshooting_action)" :value="eq.troubleshooting_action" x-text="eq.troubleshooting_action"></option>
-                                        @foreach($equipmentCommonActions as $act)
-                                            <option value="{{ $act }}">{{ $act }}</option>
-                                        @endforeach
-                                    </select>
+                                    <div x-show="!eq._edit_action" class="flex items-center gap-1">
+                                        <select :value="eq.troubleshooting_action || ''"
+                                                @change="onOpsSelectChange(eq, 'troubleshooting_action', '_edit_action', $event.target.value)"
+                                                class="hc-input hc-select text-xs flex-1 min-w-0">
+                                            <option value="">-- Select Resolution --</option>
+                                            <option x-show="eq.troubleshooting_action && !opsEquipmentActions.includes(eq.troubleshooting_action)" :value="eq.troubleshooting_action" x-text="eq.troubleshooting_action"></option>
+                                            <template x-for="act in opsEquipmentActions" :key="'eqact-'+act">
+                                                <option :value="act" :selected="eq.troubleshooting_action === act" x-text="act"></option>
+                                            </template>
+                                            <option value="__custom__">+ Type Custom Action...</option>
+                                        </select>
+                                        <button type="button"
+                                                @click="eq._edit_action = true; $nextTick(() => $el.closest('td').querySelector('input')?.focus())"
+                                                class="btn btn-secondary btn-xs px-1.5 py-1.5 shrink-0"
+                                                title="Type custom troubleshooting action">
+                                            <i data-lucide="pencil" class="w-3 h-3"></i>
+                                        </button>
+                                    </div>
+                                    <div x-show="eq._edit_action" x-cloak class="flex items-center gap-1">
+                                        <input type="text"
+                                               x-model="eq.troubleshooting_action"
+                                               @input="performAutosave()"
+                                               @keydown.enter.prevent="saveOpsCustomValue(eq, 'troubleshooting_action', '_edit_action', 'equipment_actions', true)"
+                                               @blur="saveOpsCustomValue(eq, 'troubleshooting_action', '_edit_action', 'equipment_actions', false)"
+                                               class="hc-input text-xs flex-1 min-w-0"
+                                               placeholder="Type troubleshooting action...">
+                                        <button type="button"
+                                                @click="saveOpsCustomValue(eq, 'troubleshooting_action', '_edit_action', 'equipment_actions', true)"
+                                                class="btn btn-primary btn-xs px-2 py-1.5 font-bold shrink-0">Save</button>
+                                        <button type="button"
+                                                @click="eq._edit_action = false"
+                                                class="btn btn-ghost btn-xs px-1.5 py-1.5 shrink-0">&times;</button>
+                                    </div>
                                 </td>
 
                                 <td>
                                     <select x-model="eq.status" class="hc-input hc-select text-xs font-semibold">
                                         <option value="Resolved & Online">Resolved &amp; Online</option>
                                         <option value="Running with Backup">Running with Backup</option>
+                                        <option value="Intermittent / Monitoring">Intermittent / Monitoring</option>
+                                        <option value="Pending Calibration / Service">Pending Calibration / Service</option>
                                         <option value="Down / Needs Engineer">Down / Needs Engineer</option>
                                     </select>
                                 </td>

@@ -3003,4 +3003,90 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertSee('Normal Saline 0.9% 500ml')
             ->assertSee('Carton');
     }
+
+    public function test_lab_operations_includes_centrifuge_expanded_options_and_custom_typed_autosave_persistence(): void
+    {
+        $labUser = User::factory()->create(['department' => 'laboratory', 'role' => 'department_supervisor']);
+        $targetDate = '2026-12-06';
+        DailyReport::where('department', 'laboratory')->whereDate('report_date', $targetDate)->delete();
+
+        // 1. Operations page renders Centrifuge instrument, expanded Status & Action Required lists, and custom typing controls
+        $labCreate = $this->actingAs($labUser)->get(route('reports.create', ['department' => 'laboratory', 'date' => $targetDate]));
+        $labCreate->assertOk()
+            ->assertSee('Centrifuge')
+            ->assertSee('Pending Centrifuge Spin')
+            ->assertSee('Pending Reagent / Calibration')
+            ->assertSee('Re-spin sample in Centrifuge and separate serum/plasma')
+            ->assertSee('+ Type Custom Status...')
+            ->assertSee('+ Type Custom Action...')
+            ->assertSee('+ Type Issue / Error Code...')
+            ->assertSee('saveOpsCustomValue');
+
+        // 2. Typing custom status, action_required, and equipment issue persists to reusable lab dropdown_options
+        $this->actingAs($labUser)
+            ->postJson(route('reports.lab.dropdown-options'), [
+                'type' => 'incomplete_statuses',
+                'value' => 'Awaiting Second Centrifuge Spin',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->actingAs($labUser)
+            ->postJson(route('reports.lab.dropdown-options'), [
+                'type' => 'equipment_issues',
+                'value' => 'E-42 Rotor Speed Sensor Fault',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        // 3. Server autosave syncs custom typed Lab Operations values into DepartmentForm for future selection
+        $this->actingAs($labUser)
+            ->postJson(route('reports.autosave'), [
+                'department' => 'laboratory',
+                'report_date' => $targetDate,
+                'shift' => '24-Hour Daily Summary',
+                'form_code' => 'ANL-LAB-04',
+                'form_data' => [
+                    'section_a_volume' => ['opd_patients' => 1, 'opd_tests' => 2, 'total_patients' => 1, 'total_tests' => 2],
+                    'section_e_lab_operations' => [
+                        'incomplete_tests' => [
+                            [
+                                'patient_id' => 'P-9012',
+                                'sample_id' => 'RL-9012',
+                                'test_name' => 'Serum Creatinine',
+                                'bench' => 'Biochemistry',
+                                'reason' => 'Lipemic sample needs high-speed spin',
+                                'status' => 'Awaiting Second Centrifuge Spin',
+                                'action_required' => 'Spin at 4000 RPM for 10 min and re-separate serum',
+                            ],
+                        ],
+                        'equipment_troubleshooting' => [
+                            [
+                                'equipment_name' => 'Centrifuge',
+                                'issue_description' => 'E-42 Rotor Speed Sensor Fault',
+                                'troubleshooting_action' => 'Checked rotor tach sensor and restarted spin test',
+                                'status' => 'Intermittent / Monitoring',
+                                'engineer_notified' => 'Yes - Ticket Raised',
+                            ],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $labForm = DepartmentForm::forSlug('laboratory')->fresh();
+        $opts = $labForm->dropdown_options ?? [];
+        $this->assertContains('Centrifuge', $opts['analyzers'] ?? []);
+        $this->assertContains('Awaiting Second Centrifuge Spin', $opts['incomplete_statuses'] ?? []);
+        $this->assertContains('Spin at 4000 RPM for 10 min and re-separate serum', $opts['action_required_options'] ?? []);
+        $this->assertContains('E-42 Rotor Speed Sensor Fault', $opts['equipment_issues'] ?? []);
+
+        // 4. Subsequent day loads all custom typed options automatically
+        $nextDayLab = $this->actingAs($labUser)->get(route('reports.create', ['department' => 'laboratory', 'date' => '2026-12-07']));
+        $nextDayLab->assertOk()
+            ->assertSee('Awaiting Second Centrifuge Spin')
+            ->assertSee('Spin at 4000 RPM for 10 min and re-separate serum')
+            ->assertSee('E-42 Rotor Speed Sensor Fault');
+    }
 }

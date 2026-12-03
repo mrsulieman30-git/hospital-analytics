@@ -8,6 +8,7 @@ use App\Models\QcReport;
 use App\Models\QcRun;
 use App\Models\User;
 use App\Services\AuditLoggerService;
+use App\Services\LabInventoryCatalogService;
 use App\Services\LabQcAnalysisService;
 use App\Services\PdfGeneratorService;
 use Carbon\Carbon;
@@ -37,18 +38,7 @@ class LabQcController extends Controller
             array_filter($catalog, fn (array $item): bool => (bool) $item['never_qcd'])
         ));
 
-        $analyzers = $departmentForm?->dropdown_options['analyzers'] ?? [
-            'Mindray BA 88A',
-            'Mindray BC5000 CBC Analyzer',
-            '107 Microscope',
-            'Getein 1160 Hormones Analyzer',
-            'Finecare Plus Hormones Analyzer',
-            'Serology Rotation Mixer',
-            'Coagulometer',
-            'Mindray BS-240',
-            'Sysmex XP-300',
-            'ISE Electrolyte Pro',
-        ];
+        $analyzers = LabInventoryCatalogService::getOperationsOptions($departmentForm)['analyzers'];
 
         $correctiveActions = $departmentForm?->dropdown_options['corrective_actions'] ?? [
             'Recalibration performed with fresh calibrator lot',

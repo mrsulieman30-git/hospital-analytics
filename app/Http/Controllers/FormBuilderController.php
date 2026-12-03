@@ -36,6 +36,7 @@ class FormBuilderController extends Controller
 
         if ($department->slug === 'laboratory') {
             $options = $department->dropdown_options ?? [];
+            $opsDefaults = LabInventoryCatalogService::getOperationsOptions($department);
             $options['brands'] = ! empty($options['brands'])
                 ? $options['brands']
                 : LabInventoryCatalogService::DEFAULT_BRANDS;
@@ -45,6 +46,12 @@ class FormBuilderController extends Controller
             $options['suppliers'] = ! empty($options['suppliers'])
                 ? $options['suppliers']
                 : LabInventoryCatalogService::DEFAULT_SUPPLIERS;
+            $options['analyzers'] = $opsDefaults['analyzers'];
+            $options['delay_reasons'] = $opsDefaults['delay_reasons'];
+            $options['incomplete_statuses'] = $opsDefaults['incomplete_statuses'];
+            $options['action_required_options'] = $opsDefaults['action_required_options'];
+            $options['equipment_issues'] = $opsDefaults['equipment_issues'];
+            $options['equipment_actions'] = $opsDefaults['equipment_actions'];
             $department->setAttribute('dropdown_options', $options);
         } elseif ($department->slug === 'reception') {
             $options = $department->dropdown_options ?? [];

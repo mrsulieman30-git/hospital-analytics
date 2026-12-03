@@ -99,18 +99,11 @@ class DatabaseSeeder extends Seeder
                 'allowed_shifts' => ['24-Hour Daily Summary'],
                 'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
-                    'analyzers' => [
-                        'Mindray BA 88A',
-                        'Mindray BC5000 CBC Analyzer',
-                        '107 Microscope',
-                        'Getein 1160 Hormones Analyzer',
-                        'Finecare Plus Hormones Analyzer',
-                        'Serology Rotation Mixer',
-                        'Coagulometer',
-                        'Mindray BS-240',
-                        'Sysmex XP-300',
-                        'ISE Electrolyte Pro',
-                    ],
+                    'analyzers' => LabInventoryCatalogService::DEFAULT_ANALYZERS,
+                    'incomplete_statuses' => LabInventoryCatalogService::DEFAULT_INCOMPLETE_STATUSES,
+                    'action_required_options' => LabInventoryCatalogService::DEFAULT_ACTION_REQUIRED_OPTIONS,
+                    'equipment_issues' => LabInventoryCatalogService::DEFAULT_EQUIPMENT_ISSUES,
+                    'equipment_actions' => LabInventoryCatalogService::DEFAULT_EQUIPMENT_ACTIONS,
                     'qc_tests' => [
                         'Blood Glucose (Fasting / Random)',
                         'Serum Creatinine (Jaffe Kinetic)',

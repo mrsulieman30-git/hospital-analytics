@@ -51,6 +51,133 @@ class LabInventoryCatalogService
     ];
 
     /**
+     * Default laboratory analyzers and core instruments (including Centrifuge).
+     *
+     * @var array<int, string>
+     */
+    public const DEFAULT_ANALYZERS = [
+        'Mindray BA 88A',
+        'Mindray BC5000 CBC Analyzer',
+        '107 Microscope',
+        'Getein 1160 Hormones Analyzer',
+        'Finecare Plus Hormones Analyzer',
+        'Serology Rotation Mixer',
+        'Coagulometer',
+        'Mindray BS-240',
+        'Sysmex XP-300',
+        'ISE Electrolyte Pro',
+        'Centrifuge',
+        'Microhematocrit Centrifuge',
+        'Incubator',
+        'Water Bath',
+    ];
+
+    /**
+     * Default incomplete / pending test statuses.
+     *
+     * @var array<int, string>
+     */
+    public const DEFAULT_INCOMPLETE_STATUSES = [
+        'In Progress',
+        'In Incubation',
+        'Awaiting Redraw',
+        'Pending Dilution',
+        'Referred to Partner',
+        'Doctor Clarification',
+        'Pending Reagent / Calibration',
+        'Pending Equipment Maintenance',
+        'Pending Centrifuge Spin',
+        'Awaiting Sample Recollection',
+        'Under Senior Technologist Review',
+        'On Hold — Hemolyzed Specimen',
+        'On Hold — QNS (Insufficient Volume)',
+        'Pending Repeat / Confirmation',
+        'Resolved / Completed',
+        'Cancelled by Ordering Physician',
+    ];
+
+    /**
+     * Default actions required for incomplete / pending tests.
+     *
+     * @var array<int, string>
+     */
+    public const DEFAULT_ACTION_REQUIRED_OPTIONS = [
+        'Call ward nurse for specimen redraw',
+        'Dilute 1:5 with saline and re-run on analyzer',
+        'Dilute 1:10 with saline and re-run on analyzer',
+        'Read culture plate at next interval',
+        'Dispatch specimen to referral partner lab',
+        'Prioritize on immediate next batch run',
+        'Doctor contacted for urgent clinical confirmation',
+        'Re-spin sample in Centrifuge and separate serum/plasma',
+        'Run fresh QC control and recalibrate analyzer',
+        'Repeat test manually / confirmatory microscopy',
+        'Contact reception / patient for fresh sample collection',
+        'Switch to backup analyzer & release result',
+        'Handover directly to incoming shift technologist',
+        'Hold release pending senior technologist review',
+    ];
+
+    /**
+     * Default specimen delay reasons.
+     *
+     * @var array<int, string>
+     */
+    public const DEFAULT_DELAY_REASONS = [
+        'Reagent lot calibration in progress',
+        'Hemolyzed sample requiring recollection',
+        'Lipemic / clotted sample recollection',
+        'Specimen dilution required due to high concentration',
+        'Incubation in progress',
+        'Routine maintenance / wash cycle in progress',
+        'Confirmatory manual microscopy required',
+        'Awaiting referral partner run',
+        'Awaiting clinical doctor clarification',
+        'Centrifuge processing / re-spin required',
+        'Analyzer maintenance / downtime',
+        'Awaiting reagent delivery from store',
+    ];
+
+    /**
+     * Default equipment malfunctions / error messages.
+     *
+     * @var array<int, string>
+     */
+    public const DEFAULT_EQUIPMENT_ISSUES = [
+        'Sample probe needle clot alarm',
+        'Photometer absorption baseline drift',
+        'Optical lamp intensity calibration error',
+        'Reagent aspiration air bubble trapped',
+        'Waste drain sensor blockage alert',
+        'Power fluctuation / system cold reboot performed',
+        'Centrifuge rotor imbalance / vibration error',
+        'Centrifuge lid lock / safety latch fault',
+        'Centrifuge RPM / timer calibration drift',
+        'ISE electrode slope / calibration error',
+        'Hematology background / HGB blank high error',
+        'Chamber / block temperature out of range',
+        'LIS / printer communication failure',
+    ];
+
+    /**
+     * Default equipment troubleshooting & resolution actions.
+     *
+     * @var array<int, string>
+     */
+    public const DEFAULT_EQUIPMENT_ACTIONS = [
+        'Probe de-proteinized with hypochlorite & back-flushed',
+        'Cuvette wheel washed and photometer zeroed',
+        'Reagent line primed & fluid tubing de-bubbled',
+        'Electrode conditioned and 2-point calibration run',
+        'Routine weekly decontamination completed',
+        'Centrifuge rotor balanced, buckets inspected & lid latch verified',
+        'Centrifuge speed / timer checked and test spin passed',
+        'Power cycled via UPS & self-test diagnostics passed',
+        'Biomedical engineer notified for urgent servicing',
+        'Samples switched to backup instrument',
+    ];
+
+    /**
      * Comprehensive reagent, kit, and consumable catalog covering all 135 LMS tests.
      *
      * @return array<int, array{item_name: string, category: string, default_brand: string, default_unit: string, default_storage: string, related_tests: string}>
@@ -290,5 +417,61 @@ class LabInventoryCatalogService
         }
 
         return 'Clinical Chemistry';
+    }
+
+    /**
+     * Retrieve merged Laboratory Operations dropdown lists (combining defaults with saved custom entries).
+     *
+     * @return array{
+     *     analyzers: array<int, string>,
+     *     delay_reasons: array<int, string>,
+     *     incomplete_statuses: array<int, string>,
+     *     action_required_options: array<int, string>,
+     *     equipment_issues: array<int, string>,
+     *     equipment_actions: array<int, string>
+     * }
+     */
+    public static function getOperationsOptions(?DepartmentForm $labForm): array
+    {
+        $options = $labForm?->dropdown_options ?? [];
+
+        return [
+            'analyzers' => self::mergeUniqueStrings(self::DEFAULT_ANALYZERS, is_array($options['analyzers'] ?? null) ? $options['analyzers'] : []),
+            'delay_reasons' => self::mergeUniqueStrings(self::DEFAULT_DELAY_REASONS, is_array($options['delay_reasons'] ?? null) ? $options['delay_reasons'] : []),
+            'incomplete_statuses' => self::mergeUniqueStrings(self::DEFAULT_INCOMPLETE_STATUSES, is_array($options['incomplete_statuses'] ?? null) ? $options['incomplete_statuses'] : []),
+            'action_required_options' => self::mergeUniqueStrings(self::DEFAULT_ACTION_REQUIRED_OPTIONS, is_array($options['action_required_options'] ?? null) ? $options['action_required_options'] : []),
+            'equipment_issues' => self::mergeUniqueStrings(self::DEFAULT_EQUIPMENT_ISSUES, is_array($options['equipment_issues'] ?? null) ? $options['equipment_issues'] : []),
+            'equipment_actions' => self::mergeUniqueStrings(self::DEFAULT_EQUIPMENT_ACTIONS, is_array($options['equipment_actions'] ?? null) ? $options['equipment_actions'] : []),
+        ];
+    }
+
+    /**
+     * Merge two string lists without case-insensitive duplicates, keeping saved/custom entries intact.
+     *
+     * @param  array<int, mixed>  $base
+     * @param  array<int, mixed>  $extra
+     * @return array<int, string>
+     */
+    public static function mergeUniqueStrings(array $base, array $extra): array
+    {
+        $merged = [];
+        $seen = [];
+
+        foreach (array_merge($base, $extra) as $raw) {
+            if (! is_string($raw)) {
+                continue;
+            }
+            $clean = trim(preg_replace('/\s+/', ' ', $raw) ?? '');
+            if ($clean === '') {
+                continue;
+            }
+            $lower = mb_strtolower($clean);
+            if (! isset($seen[$lower])) {
+                $seen[$lower] = true;
+                $merged[] = $clean;
+            }
+        }
+
+        return $merged;
     }
 }

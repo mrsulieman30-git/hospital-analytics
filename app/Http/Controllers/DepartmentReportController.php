@@ -433,6 +433,7 @@ class DepartmentReportController extends Controller
             $this->syncPharmacyInventoryOptions($formData);
         } elseif ($department === 'laboratory') {
             $this->syncLabInventoryOptions($formData);
+            $this->syncLabOperationsOptions($formData);
         } elseif ($department === 'reception') {
             $this->syncReceptionOptions($formData);
         } elseif ($department === 'inpatient') {
@@ -914,7 +915,7 @@ class DepartmentReportController extends Controller
         }
 
         $validated = $request->validate([
-            'type' => ['required', 'in:brands,inventory_categories,suppliers,inventory_items'],
+            'type' => ['required', 'in:brands,inventory_categories,suppliers,inventory_items,analyzers,delay_reasons,incomplete_statuses,action_required_options,equipment_issues,equipment_actions'],
             'value' => ['required', 'string', 'max:255'],
         ]);
 
@@ -933,6 +934,12 @@ class DepartmentReportController extends Controller
             'brands' => LabInventoryCatalogService::DEFAULT_BRANDS,
             'inventory_categories' => LabInventoryCatalogService::DEFAULT_CATEGORIES,
             'suppliers' => LabInventoryCatalogService::DEFAULT_SUPPLIERS,
+            'analyzers' => LabInventoryCatalogService::DEFAULT_ANALYZERS,
+            'delay_reasons' => LabInventoryCatalogService::DEFAULT_DELAY_REASONS,
+            'incomplete_statuses' => LabInventoryCatalogService::DEFAULT_INCOMPLETE_STATUSES,
+            'action_required_options' => LabInventoryCatalogService::DEFAULT_ACTION_REQUIRED_OPTIONS,
+            'equipment_issues' => LabInventoryCatalogService::DEFAULT_EQUIPMENT_ISSUES,
+            'equipment_actions' => LabInventoryCatalogService::DEFAULT_EQUIPMENT_ACTIONS,
             default => [],
         } : [];
 
@@ -1349,6 +1356,72 @@ class DepartmentReportController extends Controller
                 ? array_merge(LabInventoryCatalogService::DEFAULT_SUPPLIERS, $suppliers)
                 : $suppliers;
             $this->mergeDepartmentDropdownOptions('laboratory', 'suppliers', $supValues);
+        }
+    }
+
+    /**
+     * Automatically persist custom Lab Operations statuses, actions required, delay reasons, instruments, and error issues.
+     *
+     * @param  array<string, mixed>  $formData
+     */
+    private function syncLabOperationsOptions(array $formData): void
+    {
+        $ops = $formData['section_e_lab_operations'] ?? [];
+        if (! is_array($ops) || empty($ops)) {
+            return;
+        }
+
+        $labForm = DepartmentForm::forSlug('laboratory');
+        $existingOpts = $labForm?->dropdown_options ?? [];
+
+        $lists = [
+            'delay_reasons' => LabInventoryCatalogService::DEFAULT_DELAY_REASONS,
+            'incomplete_statuses' => LabInventoryCatalogService::DEFAULT_INCOMPLETE_STATUSES,
+            'action_required_options' => LabInventoryCatalogService::DEFAULT_ACTION_REQUIRED_OPTIONS,
+            'analyzers' => LabInventoryCatalogService::DEFAULT_ANALYZERS,
+            'equipment_issues' => LabInventoryCatalogService::DEFAULT_EQUIPMENT_ISSUES,
+            'equipment_actions' => LabInventoryCatalogService::DEFAULT_EQUIPMENT_ACTIONS,
+        ];
+
+        $collected = array_fill_keys(array_keys($lists), []);
+
+        foreach ($ops['incomplete_tests'] ?? [] as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            if (! empty($row['reason']) && is_string($row['reason'])) {
+                $collected['delay_reasons'][] = $row['reason'];
+            }
+            if (! empty($row['status']) && is_string($row['status'])) {
+                $collected['incomplete_statuses'][] = $row['status'];
+            }
+            if (! empty($row['action_required']) && is_string($row['action_required'])) {
+                $collected['action_required_options'][] = $row['action_required'];
+            }
+        }
+
+        foreach ($ops['equipment_troubleshooting'] ?? [] as $eq) {
+            if (! is_array($eq)) {
+                continue;
+            }
+            if (! empty($eq['equipment_name']) && is_string($eq['equipment_name'])) {
+                $collected['analyzers'][] = $eq['equipment_name'];
+            }
+            if (! empty($eq['issue_description']) && is_string($eq['issue_description'])) {
+                $collected['equipment_issues'][] = $eq['issue_description'];
+            }
+            if (! empty($eq['troubleshooting_action']) && is_string($eq['troubleshooting_action'])) {
+                $collected['equipment_actions'][] = $eq['troubleshooting_action'];
+            }
+        }
+
+        foreach ($lists as $key => $defaults) {
+            if (! empty($collected[$key])) {
+                $values = empty($existingOpts[$key])
+                    ? array_merge($defaults, $collected[$key])
+                    : $collected[$key];
+                $this->mergeDepartmentDropdownOptions('laboratory', $key, $values);
+            }
         }
     }
 

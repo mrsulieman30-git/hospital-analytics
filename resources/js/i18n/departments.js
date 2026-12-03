@@ -280,6 +280,19 @@ export const laboratoryPhrases = {
     'OUTSIDE & B2B': 'DIBADDA & SHIRKADAHA',
     'TOTAL TESTS': 'WADARTA BAARITAANKA',
     'Intensity:': 'Xawliga:',
+    'Centrifuge': 'Qalabka Wareega (Centrifuge)',
+    '+ Centrifuge': '+ Centrifuge',
+    '+ Type Custom Status...': '+ Qor Xaalad Cusub...',
+    '+ Type Custom Action...': '+ Qor Tallaabo Cusub...',
+    '+ Type Issue / Error Code...': '+ Qor Cilad / Khalad Cusub...',
+    '+ Type Custom Instrument...': '+ Qor Qalab Cusub...',
+    '+ Type Custom Reason...': '+ Qor Sabab Cusub...',
+    'Pending Centrifuge Spin': 'Sugaya Wareegga Centrifuge',
+    'Pending Reagent / Calibration': 'Sugaya Kiimiko / Cabir',
+    'Pending Equipment Maintenance': 'Sugaya Dayactir Qalab',
+    'Resolved & Online': 'La Xalliyay oo Shaqaynaya',
+    'Intermittent / Monitoring': 'Marba si / Dabagal',
+    'Pending Calibration / Service': 'Sugaya Cabir / Dayactir',
 };
 
 export const laboratoryPatterns = [

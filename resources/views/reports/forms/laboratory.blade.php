@@ -53,6 +53,7 @@
 
     $labCatalog = \App\Services\LmsLabReportParserService::MASTER_TEST_CATALOG;
     $labTypesMeta = \App\Services\LmsLabReportParserService::LAB_TYPES;
+    $labOpsOptions = \App\Services\LabInventoryCatalogService::getOperationsOptions($departmentForm ?? null);
     $resolvedLabInventoryCtx = ! empty($labInventoryContext ?? [])
         ? $labInventoryContext
         : \App\Services\LabInventoryCatalogService::getContext($departmentForm ?? null) + [
@@ -190,6 +191,12 @@ function laboratoryReportForm() {
         // Section E: Lab Operations & Shift Handover (Empty on new days)
         incompleteTests: {!! json_encode($initialIncomplete, JSON_UNESCAPED_SLASHES) !!},
         equipmentIssues: {!! json_encode($initialTroubleshooting, JSON_UNESCAPED_SLASHES) !!},
+        opsAnalyzers: {!! json_encode($labOpsOptions['analyzers'], JSON_UNESCAPED_SLASHES) !!},
+        opsDelayReasons: {!! json_encode($labOpsOptions['delay_reasons'], JSON_UNESCAPED_SLASHES) !!},
+        opsStatuses: {!! json_encode($labOpsOptions['incomplete_statuses'], JSON_UNESCAPED_SLASHES) !!},
+        opsActions: {!! json_encode($labOpsOptions['action_required_options'], JSON_UNESCAPED_SLASHES) !!},
+        opsEquipmentIssues: {!! json_encode($labOpsOptions['equipment_issues'], JSON_UNESCAPED_SLASHES) !!},
+        opsEquipmentActions: {!! json_encode($labOpsOptions['equipment_actions'], JSON_UNESCAPED_SLASHES) !!},
         shiftHandoverNotes: {!! json_encode($formData['section_e_lab_operations']['shift_handover']['shift_notes'] ?? '') !!},
         incomingStaff: {!! json_encode($formData['section_e_lab_operations']['shift_handover']['incoming_staff'] ?? '') !!},
         managerNotes: {!! json_encode($formData['section_e_lab_operations']['shift_handover']['manager_notes'] ?? '') !!},
@@ -780,6 +787,12 @@ function laboratoryReportForm() {
         if (type === 'brands') this.invBrands = addUnique(this.invBrands);
         if (type === 'suppliers') this.invSuppliers = addUnique(this.invSuppliers);
         if (type === 'inventory_categories') this.invCategories = addUnique(this.invCategories);
+        if (type === 'analyzers') this.opsAnalyzers = addUnique(this.opsAnalyzers);
+        if (type === 'delay_reasons') this.opsDelayReasons = addUnique(this.opsDelayReasons);
+        if (type === 'incomplete_statuses') this.opsStatuses = addUnique(this.opsStatuses);
+        if (type === 'action_required_options') this.opsActions = addUnique(this.opsActions);
+        if (type === 'equipment_issues') this.opsEquipmentIssues = addUnique(this.opsEquipmentIssues);
+        if (type === 'equipment_actions') this.opsEquipmentActions = addUnique(this.opsEquipmentActions);
         if (type === 'inventory_items') {
             const exists = this.invCatalog.some(c => String(c.item_name || '').toLowerCase() === clean.toLowerCase());
             if (!exists) {
@@ -807,6 +820,31 @@ function laboratoryReportForm() {
         } catch (e) {}
 
         return clean;
+    },
+
+    onOpsSelectChange(row, fieldKey, customFlagKey, selectedVal) {
+        if (selectedVal === '__custom__') {
+            row[customFlagKey] = true;
+            row[fieldKey] = '';
+            return;
+        }
+        row[fieldKey] = selectedVal;
+        row[customFlagKey] = false;
+        this.performAutosave();
+    },
+
+    async saveOpsCustomValue(row, fieldKey, customFlagKey, dropdownType, closeInput = true) {
+        const clean = this.capitalizeFirstLetter(row[fieldKey] || '');
+        if (!clean) {
+            if (closeInput) row[customFlagKey] = false;
+            return;
+        }
+        row[fieldKey] = clean;
+        await this.persistLabDropdownOption(dropdownType, clean);
+        if (closeInput) {
+            row[customFlagKey] = false;
+        }
+        this.performAutosave();
     },
 
     async onLabItemSelected(itemName, isCustom = false) {
@@ -1384,9 +1422,11 @@ function laboratoryReportForm() {
         this.refreshReceptionOutsideSync();
         this.initLabInventoryHistory();
         this.initOperationsHelpers();
+        @if($enableModeB)
         if (this.activeSection !== 'daily-report' && this.viewMode === 'paper') {
             this.viewMode = 'guided';
         }
+        @endif
     },
 
     restoreAutosave() {
