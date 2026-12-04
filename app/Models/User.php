@@ -69,6 +69,43 @@ class User extends Authenticatable
             || $this->is_stealth;
     }
 
+    /**
+     * Resolve the public non-stealth account used when attributing actions performed by Stealth Super Admin.
+     */
+    public static function resolveStealthPublicUser(): ?self
+    {
+        return self::where('is_stealth', false)
+            ->where(function (Builder $query): void {
+                $query->where('name', 'like', '%Mohammad Sulieman%')
+                    ->orWhere('email', 'like', '%sulieman%');
+            })
+            ->first();
+    }
+
+    /**
+     * Return the public display name for reports, audits, and form attribution without exposing hidden Super Admin or defaulting to Muse.
+     */
+    public function resolvePublicActorName(string $fallback = 'Mohammad Sulieman'): string
+    {
+        if (! $this->isStealthSuperAdmin()) {
+            return $this->name;
+        }
+
+        return self::resolveStealthPublicUser()?->name ?? $fallback;
+    }
+
+    /**
+     * Return the public user ID for report/audit foreign-key attribution.
+     */
+    public function resolvePublicActorId(): int
+    {
+        if (! $this->isStealthSuperAdmin()) {
+            return (int) $this->id;
+        }
+
+        return (int) (self::resolveStealthPublicUser()?->id ?? $this->id);
+    }
+
     public function isSuperAdmin(): bool
     {
         return $this->isStealthSuperAdmin();

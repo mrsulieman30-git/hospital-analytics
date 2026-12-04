@@ -24,9 +24,8 @@
     ];
 
     $formData = $report?->form_data ?? [];
-    $isStealth = auth()->check() && (auth()->user()->isStealthSuperAdmin() || auth()->user()->is_stealth || auth()->user()->role === 'superadmin');
-    $primaryAdmin = \App\Models\User::where('email', 'muse@kaafihospitals.org')->orWhere('role', 'admin')->first();
-    $displayLeadStaff = $report->lead_staff_name ?? ($isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : auth()->user()->name);
+    $isStealth = auth()->check() && auth()->user()->isStealthSuperAdmin();
+    $displayLeadStaff = $report->lead_staff_name ?? (auth()->check() ? auth()->user()->resolvePublicActorName('Mohammad Sulieman') : 'Clinical Lead');
 
     // For new day: standard tests are ready with standard absorption, but measured absorption and qc_status remain blank
     $cleanCalibrations = [];
@@ -132,7 +131,7 @@ function laboratoryReportForm() {
         reportDate: '{{ $date }}',
         shift: '{{ $shift ?? '24-Hour Daily Summary' }}',
         labLead: {!! json_encode($displayLeadStaff) !!},
-        currentUser: {!! json_encode($isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : auth()->user()->name) !!},
+        currentUser: {!! json_encode(auth()->check() ? auth()->user()->resolvePublicActorName('Mohammad Sulieman') : 'Laboratory Staff') !!},
 
         // Section A: Volume by Source (Defaults to 0 on new days)
         opdPts: {{ (int)($formData['section_a_volume']['opd_patients'] ?? 0) }},

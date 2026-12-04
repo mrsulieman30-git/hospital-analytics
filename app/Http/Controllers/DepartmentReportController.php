@@ -233,13 +233,13 @@ class DepartmentReportController extends Controller
             ->where('shift', $validated['shift'])
             ->first();
 
-        // If action is performed by Stealth Super Admin, mask footprint to primary admin (Muse)
+        // If action is performed by Stealth Super Admin, mask footprint as Mohammad Sulieman (never Muse)
         $isStealth = $user->isStealthSuperAdmin();
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
-        $authorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $authorId = $user->resolvePublicActorId();
+        $actorName = $user->resolvePublicActorName('Mohammad Sulieman');
         $defaultLeadName = ! empty($validated['lead_staff_name'])
             ? $validated['lead_staff_name']
-            : ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name);
+            : $actorName;
 
         if ($report) {
             if ($isSubmitting && in_array($report->status, ['submitted', 'approved'], true)) {
@@ -248,7 +248,7 @@ class DepartmentReportController extends Controller
             }
 
             $oldData = is_array($report->form_data) ? $report->form_data : [];
-            $editorLabel = $isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : $user->name;
+            $editorLabel = $actorName;
             $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $validated['form_data'], $editorLabel);
 
             $report->update([
@@ -349,11 +349,11 @@ class DepartmentReportController extends Controller
         }
 
         $isStealth = $user->isStealthSuperAdmin();
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
-        $authorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $authorId = $user->resolvePublicActorId();
+        $actorName = $user->resolvePublicActorName('Mohammad Sulieman');
         $defaultLeadName = ! empty($validated['lead_staff_name'])
             ? $validated['lead_staff_name']
-            : ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name);
+            : $actorName;
 
         if ($report) {
             if ($report->status === 'approved') {
@@ -381,7 +381,7 @@ class DepartmentReportController extends Controller
                 }
                 $updatedFormData = $incomingData;
             } else {
-                $editorLabel = $isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : $user->name;
+                $editorLabel = $actorName;
                 $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $incomingData, $editorLabel);
             }
 
@@ -512,9 +512,8 @@ class DepartmentReportController extends Controller
 
         $oldData = is_array($report->form_data) ? $report->form_data : [];
         $isStealth = $user->isStealthSuperAdmin();
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
-        $authorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
-        $editorLabel = $isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : $user->name;
+        $authorId = $user->resolvePublicActorId();
+        $editorLabel = $user->resolvePublicActorName('Mohammad Sulieman');
 
         $newShift = ! empty($validated['shift'])
             ? ($validated['shift'] === 'Noon' ? 'Afternoon' : $validated['shift'])
@@ -522,7 +521,7 @@ class DepartmentReportController extends Controller
 
         $leadName = ! empty($validated['lead_staff_name'])
             ? $validated['lead_staff_name']
-            : ($report->lead_staff_name ?: ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name));
+            : ($report->lead_staff_name ?: $editorLabel);
 
         // If report is already Admin-Approved and editor is NOT Admin / Analytics Officer,
         // store changes in pending_update_data and keep existing approved records intact until Admin approves.
@@ -576,7 +575,7 @@ class DepartmentReportController extends Controller
         ];
 
         if ($report->status === 'approved') {
-            $auditorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+            $auditorId = $user->resolvePublicActorId();
             $updatePayload['audited_by'] = $auditorId;
             $updatePayload['audited_at'] = now();
         }
@@ -632,9 +631,7 @@ class DepartmentReportController extends Controller
             abort(403, 'Only Analytics & Performance Officers can approve departmental reports.');
         }
 
-        $isStealth = $user->isStealthSuperAdmin();
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
-        $auditorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $auditorId = $user->resolvePublicActorId();
 
         $report->update([
             'status' => 'approved',
@@ -672,9 +669,7 @@ class DepartmentReportController extends Controller
         $pendingData = $report->pending_update_data;
         $meta = is_array($report->pending_update_meta) ? $report->pending_update_meta : [];
 
-        $isStealth = $user->isStealthSuperAdmin();
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
-        $auditorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $auditorId = $user->resolvePublicActorId();
         $editorLabel = (string) ($meta['requested_by_name'] ?? 'Department Staff');
 
         $mergedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $pendingData, $editorLabel);
@@ -750,9 +745,7 @@ class DepartmentReportController extends Controller
             'audit_feedback' => ['required', 'string', 'min:5'],
         ]);
 
-        $isStealth = $user->isStealthSuperAdmin();
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
-        $auditorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $auditorId = $user->resolvePublicActorId();
 
         $report->update([
             'status' => 'returned',

@@ -270,12 +270,6 @@ class LabInventoryCheckupController extends Controller
 
     private function resolveDisplayStaffName(User $user): string
     {
-        if (! $user->isStealthSuperAdmin()) {
-            return $user->name;
-        }
-
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->orWhere('role', 'admin')->first();
-
-        return $primaryAdmin?->name ?? 'Mohamed Abdi Muse';
+        return $user->resolvePublicActorName('Mohammad Sulieman');
     }
 }

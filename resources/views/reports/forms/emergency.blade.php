@@ -3,9 +3,8 @@
 @section('content')
 @php
     $formData = $report?->form_data ?? [];
-    $isStealth = auth()->check() && (auth()->user()->isStealthSuperAdmin() || auth()->user()->is_stealth || auth()->user()->role === 'superadmin');
-    $primaryAdmin = \App\Models\User::where('email', 'muse@kaafihospitals.org')->orWhere('role', 'admin')->first();
-    $displayLeadStaff = $report->lead_staff_name ?? ($isStealth ? ($primaryAdmin?->name ?? 'Mohamed Abdi Muse') : auth()->user()->name);
+    $isStealth = auth()->check() && auth()->user()->isStealthSuperAdmin();
+    $displayLeadStaff = $report->lead_staff_name ?? (auth()->check() ? auth()->user()->resolvePublicActorName('Mohammad Sulieman') : 'Clinical Lead');
     $enableModeB = $departmentForm?->isGuidedModeEnabled() ?? false;
     $erShiftOptions = [
         'Shift A' => 'Shift A (8:00 AM - 10:00 PM)',

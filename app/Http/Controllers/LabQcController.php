@@ -119,9 +119,7 @@ class LabQcController extends Controller
 
         $reportDate = Carbon::parse($validated['report_date']);
         $leadName = $this->resolveDisplayStaffName($user);
-        $isStealth = $user->isStealthSuperAdmin();
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
-        $authorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $authorId = $user->resolvePublicActorId();
 
         $qcReport = DB::transaction(function () use ($validated, $reportDate, $leadName, $authorId): QcReport {
             $seq = QcReport::whereDate('report_date', $reportDate->toDateString())->count() + 1;
@@ -313,12 +311,6 @@ class LabQcController extends Controller
 
     private function resolveDisplayStaffName(User $user): string
     {
-        $isStealth = $user->isStealthSuperAdmin();
-        if (! $isStealth) {
-            return $user->name;
-        }
-        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->orWhere('role', 'admin')->first();
-
-        return $primaryAdmin?->name ?? 'Mohamed Abdi Muse';
+        return $user->resolvePublicActorName('Mohammad Sulieman');
     }
 }

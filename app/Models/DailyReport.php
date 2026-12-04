@@ -58,9 +58,7 @@ class DailyReport extends Model
     public function getSubmitterNameAttribute(): string
     {
         if ($this->submitter && $this->submitter->isStealthSuperAdmin()) {
-            $admin = User::where('email', 'muse@kaafihospitals.org')->first();
-
-            return $admin ? $admin->name : 'Department Supervisor';
+            return $this->submitter->resolvePublicActorName('Mohammad Sulieman');
         }
 
         return $this->submitter?->name ?? 'Department Supervisor';
@@ -69,9 +67,7 @@ class DailyReport extends Model
     public function getAuditorNameAttribute(): string
     {
         if ($this->auditor && $this->auditor->isStealthSuperAdmin()) {
-            $admin = User::where('email', 'muse@kaafihospitals.org')->first();
-
-            return $admin ? $admin->name : 'Medical Directorate';
+            return $this->auditor->resolvePublicActorName('Mohammad Sulieman');
         }
 
         return $this->auditor?->name ?? 'Medical Directorate';

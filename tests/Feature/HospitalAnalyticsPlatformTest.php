@@ -3472,4 +3472,74 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $dashRes->assertOk()
             ->assertSee('"period":"1m"', false);
     }
+
+    public function test_stealth_superadmin_reports_as_mohammad_sulieman_instead_of_muse(): void
+    {
+        User::firstOrCreate(
+            ['email' => 'muse@kaafihospitals.org'],
+            [
+                'name' => 'Muse (Hospital Administrator)',
+                'password' => bcrypt('password'),
+                'role' => 'admin',
+                'is_stealth' => false,
+                'is_active' => true,
+            ]
+        );
+
+        $superAdmin = User::firstOrCreate(
+            ['email' => 'superadmin@kaafi.org'],
+            [
+                'name' => 'Super Administrator',
+                'password' => bcrypt('password'),
+                'role' => 'admin',
+                'is_stealth' => true,
+                'is_active' => true,
+            ]
+        );
+
+        $today = Carbon::today()->toDateString();
+
+        // 1. Opening a department form as stealth superadmin displays Mohammad Sulieman (never Muse)
+        $this->actingAs($superAdmin)
+            ->get(route('reports.create', ['department' => 'pharmacy', 'date' => $today]))
+            ->assertOk()
+            ->assertSee('Mohammad Sulieman')
+            ->assertDontSee('Muse (Hospital Administrator)')
+            ->assertDontSee('Mohamed Abdi Muse');
+
+        // 2. Submitting & approving a report as stealth superadmin attributes lead, submitter, and auditor to Mohammad Sulieman
+        $this->actingAs($superAdmin)->post(route('reports.store'), [
+            'department' => 'pharmacy',
+            'form_code' => 'ANL-PHM-01',
+            'report_date' => $today,
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 14, 'outside_rx_count' => 2, 'total_served_rx' => 16, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect();
+
+        $report = DailyReport::where('department', 'pharmacy')->whereDate('report_date', $today)->firstOrFail();
+        $this->actingAs($superAdmin)->post(route('reports.approve', $report))->assertRedirect();
+        $report->refresh();
+
+        $this->assertEquals('Mohammad Sulieman', $report->lead_staff_name);
+        $this->assertEquals('Mohammad Sulieman', $report->submitter_name);
+        $this->assertEquals('Mohammad Sulieman', $report->auditor_name);
+
+        // 3. If a non-stealth Mohammad Sulieman user exists, resolves to that account cleanly
+        $msUser = User::create([
+            'name' => 'Mohammad Sulieman Ibrahim',
+            'email' => 'analytics@kaafihospitals.org',
+            'password' => bcrypt('password'),
+            'role' => 'analytics_officer',
+            'is_stealth' => false,
+            'is_active' => true,
+        ]);
+
+        $this->assertSame($msUser->id, $superAdmin->resolvePublicActorId());
+        $this->assertSame('Mohammad Sulieman Ibrahim', $superAdmin->resolvePublicActorName());
+    }
 }

@@ -402,7 +402,7 @@ class LabInventoryCheckupService
             'ordered_quantity' => max(0.01, (float) ($data['ordered_quantity'] ?? 1)),
             'status' => 'waiting',
             'source' => in_array(($data['source'] ?? 'manual'), ['nil_report', 'low_stock', 'manual'], true) ? $data['source'] : 'manual',
-            'requested_by' => $user?->name ?? 'Laboratory Staff',
+            'requested_by' => $user?->resolvePublicActorName('Mohammad Sulieman') ?? 'Laboratory Staff',
             'requested_at' => now(),
             'notes' => trim((string) ($data['notes'] ?? '')) ?: null,
         ]);
@@ -422,7 +422,7 @@ class LabInventoryCheckupService
             $expiryRaw = trim((string) ($data['expiry_date'] ?? ''));
             $expiryDate = $expiryRaw !== '' ? Carbon::parse($expiryRaw)->toDateString() : null;
             $receivedQty = max(0.01, (float) ($data['received_quantity'] ?? $order->ordered_quantity));
-            $suppliedBy = trim((string) ($data['supplied_by'] ?? '')) ?: $user->name;
+            $suppliedBy = trim((string) ($data['supplied_by'] ?? '')) ?: $user->resolvePublicActorName('Mohammad Sulieman');
             $notes = trim((string) ($data['notes'] ?? '')) ?: $order->notes;
 
             $itemKey = $this->buildItemKey($order->item_name, $lotNumber);
@@ -613,7 +613,7 @@ class LabInventoryCheckupService
         $weekEnd = $weekStart->copy()->addDays(6);
         $weekLabel = trim((string) ($payload['week_label'] ?? ''))
             ?: ('Week '.$checkupDate->isoWeek().' ('.$weekStart->format('M d').' – '.$weekEnd->format('M d, Y').')');
-        $leadStaff = trim((string) ($payload['lead_staff_name'] ?? '')) ?: $user->name;
+        $leadStaff = trim((string) ($payload['lead_staff_name'] ?? '')) ?: $user->resolvePublicActorName('Mohammad Sulieman');
         $notes = trim((string) ($payload['notes'] ?? '')) ?: null;
         $entriesInput = is_array($payload['entries'] ?? null) ? $payload['entries'] : [];
 
