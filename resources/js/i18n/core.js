@@ -197,6 +197,11 @@ export const corePhrases = {
     'Expiring < 2 Months': 'Dhacaya < 2 Bilood Gudahood',
     'Restock Orders (<= 20%)': 'Dalabka Buuxinta Bakhaarka (<= 20%)',
     'Weekly Checkup Due': 'Hubinta Toddobaadlaha Waa La Gaaray',
+    'Update': 'Cusboonaysii',
+    'Submit Update (Approval)': 'Gudbi Cusboonaysiinta (Ansixinta Maamulka)',
+    'Pending Update': 'Cusboonaysiin Sugaysa Ansixin',
+    'Approve & Apply Update': 'Ansixi oo Dhaqan Geli Cusboonaysiinta',
+    'Reject Update': 'Diid Cusboonaysiinta',
 };
 
 export const corePatterns = [

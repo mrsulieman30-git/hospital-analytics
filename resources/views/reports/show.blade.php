@@ -43,13 +43,11 @@
                 <span>A4 Official Print</span>
             </a>
 
-            @if($report->status !== 'approved' || auth()->user()->isAnalyticsOfficer() || auth()->user()->isAdmin())
-                <a href="{{ route('reports.edit', $report) }}"
-                   class="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-900 transition">
-                    <i data-lucide="edit-3" class="w-4 h-4"></i>
-                    <span>Edit Data</span>
-                </a>
-            @endif
+            <a href="{{ route('reports.edit', $report) }}"
+               class="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-900 transition">
+                <i data-lucide="edit-3" class="w-4 h-4"></i>
+                <span>{{ $report->status === 'approved' && !(auth()->user()->isAnalyticsOfficer() || auth()->user()->isAdmin()) ? 'Edit (Request Update)' : 'Edit Data' }}</span>
+            </a>
 
             <!-- Governance Audit Actions (Analytics Officer & Admin) -->
             @if((auth()->user()->isAnalyticsOfficer() || auth()->user()->isAdmin()) && $report->status !== 'approved')
@@ -90,6 +88,75 @@
             @endif
         </div>
     </div>
+
+    <!-- Pending Admin Approval Card (When an approved report has proposed edits awaiting Admin verification) -->
+    @if($report->has_pending_update && is_array($report->pending_update_data))
+        @php
+            $pMeta = is_array($report->pending_update_meta) ? $report->pending_update_meta : [];
+            $pChanges = is_array($pMeta['changes'] ?? null) ? $pMeta['changes'] : [];
+        @endphp
+        <div class="p-4 rounded-2xl bg-orange-50 dark:bg-orange-950/35 border-2 border-orange-400/80 dark:border-orange-700 text-xs space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div class="flex items-start gap-2.5">
+                    <i data-lucide="clock" class="w-4 h-4 text-orange-600 shrink-0 mt-0.5"></i>
+                    <div>
+                        <div class="font-black text-orange-950 dark:text-orange-100">
+                            Pending Update Awaiting Admin Approval ({{ count($pChanges) }} field change{{ count($pChanges) === 1 ? '' : 's' }})
+                        </div>
+                        <p class="text-orange-800 dark:text-orange-200 mt-0.5">
+                            Requested by <strong>{{ $pMeta['requested_by_name'] ?? 'Department Staff' }}</strong>
+                            @if(!empty($pMeta['requested_at'])) on {{ $pMeta['requested_at'] }} @endif
+                            &bull; Existing approved records remain unchanged until Admin approves.
+                        </p>
+                    </div>
+                </div>
+
+                @if(auth()->user()->isAnalyticsOfficer() || auth()->user()->isAdmin())
+                    <div class="flex items-center gap-2 shrink-0">
+                        <form action="{{ route('reports.approve-update', $report) }}" method="POST"
+                              onsubmit="return confirm('Approve and apply this pending update to the official approved report?');">
+                            @csrf
+                            <button type="submit" class="btn btn-primary btn-xs bg-emerald-600 border-emerald-600 font-bold">
+                                <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                                <span>Approve &amp; Apply Update</span>
+                            </button>
+                        </form>
+                        <form action="{{ route('reports.reject-update', $report) }}" method="POST"
+                              onsubmit="return confirm('Reject this pending update and keep the old approved records?');">
+                            @csrf
+                            <button type="submit" class="btn btn-danger btn-xs font-bold">
+                                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                                <span>Reject Update</span>
+                            </button>
+                        </form>
+                    </div>
+                @endif
+            </div>
+
+            @if(!empty($pChanges))
+                <div class="overflow-x-auto rounded-xl border border-orange-200 dark:border-orange-800 bg-white/80 dark:bg-slate-900/80">
+                    <table class="w-full text-[11px] border-collapse">
+                        <thead>
+                            <tr class="border-b border-orange-200 dark:border-orange-800 bg-orange-100/60 dark:bg-orange-950/50 text-left font-bold uppercase text-orange-900 dark:text-orange-200">
+                                <th class="py-1.5 px-3">Modified Field</th>
+                                <th class="py-1.5 px-3">Current Approved (Old)</th>
+                                <th class="py-1.5 px-3">Proposed Update (New)</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-orange-100 dark:divide-orange-900/40">
+                            @foreach(array_slice($pChanges, 0, 15, true) as $ch)
+                                <tr>
+                                    <td class="py-1.5 px-3 font-semibold text-slate-800 dark:text-slate-100">{{ $ch['label'] }}</td>
+                                    <td class="py-1.5 px-3 font-mono text-rose-600 line-through">{{ $ch['previous'] }}</td>
+                                    <td class="py-1.5 px-3 font-mono font-bold text-emerald-700 dark:text-emerald-300">{{ $ch['current'] }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </div>
+    @endif
 
     <!-- Audit Feedback Banner (If previously returned or audited with notes) -->
     @if($report->audit_feedback)

@@ -12,6 +12,36 @@ function labInventoryCheckupWorkspace() {
         alertFilter: 'all', // all, alerts, expiry, restock, unverified
         showAddForm: {{ count($items) === 0 ? 'true' : 'false' }},
         entries: @json(array_values($items), JSON_UNESCAPED_SLASHES),
+        supplyOrders: @json(array_values($supplyOrders ?? []), JSON_UNESCAPED_SLASHES),
+        orderFilter: 'all', // all, waiting, supplied
+        showAddOrderForm: false,
+        receiveModalOrder: null,
+        receiveForm: {
+            lot_number: '',
+            expiry_date: '',
+            received_quantity: 1,
+            supplied_by: @json($displayLeadStaff),
+            notes: '',
+        },
+
+        get filteredSupplyOrders() {
+            return (this.supplyOrders || []).filter(o => {
+                if (this.orderFilter === 'waiting') return o.status === 'waiting';
+                if (this.orderFilter === 'supplied') return o.status === 'supplied';
+                return true;
+            });
+        },
+
+        openReceiveModal(order) {
+            this.receiveModalOrder = order;
+            this.receiveForm = {
+                lot_number: order.lot_number || '',
+                expiry_date: order.expiry_date || '',
+                received_quantity: order.ordered_quantity || 1,
+                supplied_by: @json($displayLeadStaff),
+                notes: order.notes || '',
+            };
+        },
 
         init() {
             this.entries = (this.entries || []).map(row => ({
@@ -237,9 +267,24 @@ function labInventoryCheckupWorkspace() {
                                         ({{ rtrim(rtrim(number_format($alert['current_quantity'], 2), '0'), '.') }} / {{ rtrim(rtrim(number_format($alert['baseline_quantity'], 2), '0'), '.') }} {{ $alert['unit'] }})
                                     </span>
                                 </div>
-                                <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black {{ $alert['stock_status'] === 'low_restock' ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950' }}">
-                                    {{ number_format($alert['remaining_percent'], 1) }}% &bull; ORDER
-                                </span>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black {{ $alert['stock_status'] === 'low_restock' ? 'bg-rose-600 text-white' : 'bg-amber-500 text-slate-950' }}">
+                                        {{ number_format($alert['remaining_percent'], 1) }}% &bull; ORDER
+                                    </span>
+                                    <form action="{{ route('lab.inventory-checkup.supply-orders.store') }}" method="POST" class="inline">
+                                        @csrf
+                                        <input type="hidden" name="inventory_item_id" value="{{ $alert['id'] }}">
+                                        <input type="hidden" name="item_name" value="{{ $alert['item_name'] }}">
+                                        <input type="hidden" name="category" value="{{ $alert['category'] ?? '' }}">
+                                        <input type="hidden" name="brand" value="{{ $alert['brand'] ?? '' }}">
+                                        <input type="hidden" name="unit" value="{{ $alert['unit'] ?? 'Kit' }}">
+                                        <input type="hidden" name="ordered_quantity" value="{{ max(1, (float) ($alert['baseline_quantity'] ?? 1) - (float) ($alert['current_quantity'] ?? 0)) }}">
+                                        <input type="hidden" name="source" value="low_stock">
+                                        <button type="submit" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-600 text-white hover:opacity-90 cursor-pointer">
+                                            + Waiting List
+                                        </button>
+                                    </form>
+                                </div>
                             </div>
                         @endforeach
                     </div>
@@ -247,6 +292,172 @@ function labInventoryCheckupWorkspace() {
             @endif
         </div>
     @endif
+
+    {{-- NIL & Ordered Supplies Waiting List (So Lab staff can verify whether items have been supplied without walking to storage) --}}
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <h2 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <i data-lucide="package-check" class="w-4 h-4 text-[var(--color-primary)]"></i>
+                    <span x-text="$store.app.t('lab_supply_waiting_list', 'NIL & Ordered Supplies Status (Waiting vs Supplied)')">
+                        NIL &amp; Ordered Supplies Status (Waiting vs Supplied)
+                    </span>
+                </h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Simple live register for Lab staff to verify whether NIL-reported or ordered items are supplied without leaving their bench. Mark waiting deliveries as received with Lot # &amp; Expiry to update Inventory automatically.
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <div class="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-bold">
+                    <button type="button" @click="orderFilter = 'all'" class="px-2.5 py-1 rounded-md cursor-pointer"
+                            :class="orderFilter === 'all' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs' : 'text-slate-500'">All</button>
+                    <button type="button" @click="orderFilter = 'waiting'" class="px-2.5 py-1 rounded-md cursor-pointer"
+                            :class="orderFilter === 'waiting' ? 'bg-amber-500 text-slate-950 shadow-2xs' : 'text-slate-500'">Waiting</button>
+                    <button type="button" @click="orderFilter = 'supplied'" class="px-2.5 py-1 rounded-md cursor-pointer"
+                            :class="orderFilter === 'supplied' ? 'bg-emerald-600 text-white shadow-2xs' : 'text-slate-500'">Supplied</button>
+                </div>
+                <button type="button" @click="showAddOrderForm = !showAddOrderForm" class="btn btn-primary btn-xs py-1.5 px-3">
+                    <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                    <span>Add Ordered / Waiting Item</span>
+                </button>
+            </div>
+        </div>
+
+        <form x-show="showAddOrderForm" x-cloak x-transition
+              action="{{ route('lab.inventory-checkup.supply-orders.store') }}" method="POST"
+              class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            @csrf
+            <input type="hidden" name="source" value="manual">
+            <div>
+                <label class="form-label text-[11px]">Ordered Item Name *</label>
+                <input type="text" name="item_name" required placeholder="e.g., EDTA Vacuum Tubes" class="form-input text-xs">
+            </div>
+            <div>
+                <label class="form-label text-[11px]">Category / Bench</label>
+                <input type="text" name="category" list="lab-inv-categories" placeholder="Hematology..." class="form-input text-xs">
+            </div>
+            <div>
+                <label class="form-label text-[11px]">Ordered Qty *</label>
+                <input type="number" step="0.01" min="0.01" name="ordered_quantity" value="5" required class="form-input text-xs font-mono">
+            </div>
+            <div>
+                <label class="form-label text-[11px]">Unit</label>
+                <input type="text" name="unit" list="lab-inv-units" value="Pack" class="form-input text-xs">
+            </div>
+            <div class="flex items-end gap-2">
+                <input type="text" name="notes" placeholder="Order / PO note..." class="form-input text-xs flex-1">
+                <button type="submit" class="btn btn-primary btn-xs py-2 px-3 shrink-0">Add to Waiting</button>
+            </div>
+        </form>
+
+        <template x-if="filteredSupplyOrders.length === 0">
+            <div class="py-6 text-center text-xs text-slate-500">No supply orders match this filter.</div>
+        </template>
+
+        <template x-if="filteredSupplyOrders.length > 0">
+            <div class="overflow-x-auto">
+                <table class="w-full text-xs border-collapse">
+                    <thead>
+                        <tr class="border-y border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-left text-[11px] font-extrabold uppercase text-slate-500">
+                            <th class="py-2 px-2">Item &amp; Source</th>
+                            <th class="py-2 px-2">Ordered Qty</th>
+                            <th class="py-2 px-2">Supply Status</th>
+                            <th class="py-2 px-2">Supplied Lot &amp; Expiry</th>
+                            <th class="py-2 px-2">Requested / Supplied Info</th>
+                            <th class="py-2 px-2 text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                        <template x-for="ord in filteredSupplyOrders" :key="'ord-' + ord.id">
+                            <tr :class="ord.status === 'waiting' ? 'bg-amber-50/40 dark:bg-amber-950/10' : 'bg-emerald-50/25 dark:bg-emerald-950/10'">
+                                <td class="py-2.5 px-2">
+                                    <div class="font-bold text-slate-900 dark:text-white" x-text="ord.item_name"></div>
+                                    <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
+                                        <span class="px-1.5 py-0.2 rounded font-bold"
+                                              :class="ord.source === 'nil_report' ? 'bg-rose-100 text-rose-800' : (ord.source === 'low_stock' ? 'bg-orange-100 text-orange-800' : 'bg-slate-100 text-slate-700')"
+                                              x-text="ord.source === 'nil_report' ? 'NIL Reported' : (ord.source === 'low_stock' ? 'Low Stock Order' : 'Manual Order')"></span>
+                                        <span x-show="ord.category" class="text-slate-500" x-text="ord.category"></span>
+                                    </div>
+                                </td>
+                                <td class="py-2.5 px-2 font-mono font-bold">
+                                    <span x-text="ord.ordered_quantity + ' ' + ord.unit"></span>
+                                    <div x-show="ord.received_quantity" class="text-[10px] text-emerald-600" x-text="'Supplied: ' + ord.received_quantity + ' ' + ord.unit"></div>
+                                </td>
+                                <td class="py-2.5 px-2">
+                                    <span x-show="ord.status === 'waiting'" class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-slate-950">
+                                        WAITING (Not Supplied)
+                                    </span>
+                                    <span x-show="ord.status === 'supplied'" class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white">
+                                        SUPPLIED / RECEIVED
+                                    </span>
+                                </td>
+                                <td class="py-2.5 px-2 font-mono text-[11px]">
+                                    <div x-text="ord.lot_number ? ('Lot: ' + ord.lot_number) : '—'"></div>
+                                    <div class="text-slate-500" x-text="ord.expiry_date ? ('Exp: ' + ord.expiry_date) : ''"></div>
+                                </td>
+                                <td class="py-2.5 px-2 text-[11px] text-slate-500">
+                                    <div x-show="ord.requested_by" x-text="'Req: ' + ord.requested_by + (ord.requested_at ? ' (' + ord.requested_at + ')' : '')"></div>
+                                    <div x-show="ord.supplied_by" class="text-emerald-700 dark:text-emerald-300 font-semibold"
+                                         x-text="'Supplied by: ' + ord.supplied_by + (ord.supplied_at ? ' (' + ord.supplied_at + ')' : '')"></div>
+                                </td>
+                                <td class="py-2.5 px-2 text-right">
+                                    <button type="button" x-show="ord.status === 'waiting'" @click="openReceiveModal(ord)"
+                                            class="btn btn-primary btn-xs font-bold cursor-pointer">
+                                        Mark Received
+                                    </button>
+                                    <span x-show="ord.status === 'supplied'" class="text-[11px] font-bold text-emerald-600">Updated in Stock</span>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </template>
+    </div>
+
+    {{-- Receive & Mark Supplied Modal (Lot # + Expiry -> Updates Live Inventory) --}}
+    <div x-show="receiveModalOrder" x-cloak @keydown.escape.window="receiveModalOrder = null"
+         class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+        <div @click.outside="receiveModalOrder = null"
+             class="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div>
+                    <h3 class="text-sm font-black text-slate-900 dark:text-white">Mark Supply as Received &amp; Update Inventory</h3>
+                    <p class="text-xs text-slate-500 mt-0.5" x-text="receiveModalOrder?.item_name"></p>
+                </div>
+                <button type="button" @click="receiveModalOrder = null" class="text-slate-400 hover:text-slate-600">&times;</button>
+            </div>
+            <form :action="'/laboratory/inventory-checkup/supply-orders/' + (receiveModalOrder?.id || '') + '/receive'" method="POST" class="p-5 space-y-3">
+                @csrf
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="form-label text-[11px]">Received Qty *</label>
+                        <input type="number" step="0.01" min="0.01" name="received_quantity" x-model="receiveForm.received_quantity" required class="form-input text-xs font-mono">
+                    </div>
+                    <div>
+                        <label class="form-label text-[11px]">Lot / Batch No. *</label>
+                        <input type="text" name="lot_number" x-model="receiveForm.lot_number" required placeholder="LOT-2026-X" class="form-input text-xs font-mono">
+                    </div>
+                    <div>
+                        <label class="form-label text-[11px]">Expiry Date *</label>
+                        <input type="date" name="expiry_date" x-model="receiveForm.expiry_date" required class="form-input text-xs font-mono">
+                    </div>
+                    <div>
+                        <label class="form-label text-[11px]">Received / Supplied By *</label>
+                        <input type="text" name="supplied_by" x-model="receiveForm.supplied_by" required class="form-input text-xs">
+                    </div>
+                </div>
+                <div>
+                    <label class="form-label text-[11px]">Receipt Notes</label>
+                    <input type="text" name="notes" x-model="receiveForm.notes" placeholder="Invoice #, condition..." class="form-input text-xs">
+                </div>
+                <div class="pt-2 flex items-center justify-end gap-2">
+                    <button type="button" @click="receiveModalOrder = null" class="btn btn-secondary btn-xs">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-xs font-bold py-2 px-4">Confirm Supplied &amp; Update Stock</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     {{-- Add New Item Directly to Inventory Checklist --}}
     <div x-show="showAddForm" x-transition x-cloak

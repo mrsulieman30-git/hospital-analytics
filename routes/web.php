@@ -48,6 +48,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/{report}/edit', [DepartmentReportController::class, 'edit'])->name('edit');
         Route::put('/{report}', [DepartmentReportController::class, 'update'])->name('update');
         Route::post('/{report}/approve', [DepartmentReportController::class, 'approve'])->name('approve');
+        Route::post('/{report}/approve-update', [DepartmentReportController::class, 'approveUpdate'])->name('approve-update');
+        Route::post('/{report}/reject-update', [DepartmentReportController::class, 'rejectUpdate'])->name('reject-update');
         Route::post('/{report}/return', [DepartmentReportController::class, 'returnForRevision'])->name('return');
         Route::get('/{report}/print', [DepartmentReportController::class, 'print'])->name('print');
         Route::get('/{report}/download', [DepartmentReportController::class, 'download'])->name('download');
@@ -77,6 +79,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [LabInventoryCheckupController::class, 'index'])->name('index');
         Route::post('/items', [LabInventoryCheckupController::class, 'storeItem'])->name('items.store');
         Route::delete('/items/{item}', [LabInventoryCheckupController::class, 'destroyItem'])->name('items.destroy');
+        Route::post('/supply-orders', [LabInventoryCheckupController::class, 'storeSupplyOrder'])->name('supply-orders.store');
+        Route::post('/supply-orders/{order}/receive', [LabInventoryCheckupController::class, 'receiveSupplyOrder'])->name('supply-orders.receive');
         Route::post('/', [LabInventoryCheckupController::class, 'store'])->name('store');
         Route::get('/{checkup}', [LabInventoryCheckupController::class, 'show'])->name('show');
         Route::get('/{checkup}/print', [LabInventoryCheckupController::class, 'print'])->name('print');

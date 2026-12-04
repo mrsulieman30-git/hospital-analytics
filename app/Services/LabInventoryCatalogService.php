@@ -51,6 +51,23 @@ class LabInventoryCatalogService
     ];
 
     /**
+     * Default laboratory measurement units for reagents & consumables.
+     *
+     * @var array<int, string>
+     */
+    public const DEFAULT_UNITS = [
+        'Kit',
+        'Box',
+        'Vial',
+        'Bottle',
+        'Container',
+        'Pack',
+        'Strip',
+        'Test',
+        'Piece',
+    ];
+
+    /**
      * Default laboratory analyzers and core instruments (including Centrifuge).
      *
      * @var array<int, string>

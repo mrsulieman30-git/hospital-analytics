@@ -1,7 +1,7 @@
 @php
     $historyDate = $date ?? \Carbon\Carbon::today()->toDateString();
     $historyIsPastDate = $historyDate < \Carbon\Carbon::today()->toDateString();
-    $historyIsFrozen = $historyIsPastDate || in_array($report?->status ?? null, ['submitted', 'approved'], true);
+    $historyIsFrozen = $historyIsPastDate;
     $historyPayload = $editHistory ?? ['total_edited_fields' => 0, 'total_edit_events' => 0, 'fields' => []];
     $historySubmitFormId = $submitFormId ?? 'submit-form';
     $historyScopeId = 'history-guard-' . \Illuminate\Support\Str::slug($departmentSlug ?? 'dept') . '-' . ($report?->id ?? 'new');

@@ -111,6 +111,11 @@
                                     <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $r->status_badge_class }}">
                                         {{ ucfirst($r->status) }}
                                     </span>
+                                    @if($r->has_pending_update)
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-200 border border-orange-300 dark:border-orange-700">
+                                            Pending Update
+                                        </span>
+                                    @endif
                                     @if(($editedCounts[$r->id] ?? 0) > 0)
                                         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700"
                                               title="{{ $editedCounts[$r->id] }} edited field(s) logged">
@@ -126,11 +131,9 @@
                                 <a href="{{ route('reports.show', $r) }}" class="font-bold text-brand-primary hover:underline" title="Inspect">
                                     View
                                 </a>
-                                @if($r->status !== 'approved' || auth()->user()->isAnalyticsOfficer())
-                                    <a href="{{ route('reports.edit', $r) }}" class="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-semibold" title="Edit">
-                                        Edit
-                                    </a>
-                                @endif
+                                <a href="{{ route('reports.edit', $r) }}" class="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-semibold" title="Edit / Update">
+                                    Edit
+                                </a>
                                 <a href="{{ route('reports.download', $r) }}" class="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800" title="Direct Download PDF">
                                     <i data-lucide="download" class="w-3.5 h-3.5 inline"></i>
                                 </a>

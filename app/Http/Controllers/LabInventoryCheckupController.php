@@ -6,12 +6,14 @@ use App\Models\DepartmentForm;
 use App\Models\HospitalSetting;
 use App\Models\LabInventoryCheckup;
 use App\Models\LabInventoryItem;
+use App\Models\LabInventorySupplyOrder;
 use App\Models\User;
 use App\Services\AuditLoggerService;
 use App\Services\LabInventoryCatalogService;
 use App\Services\LabInventoryCheckupService;
 use App\Services\PdfGeneratorService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -36,6 +38,7 @@ class LabInventoryCheckupController extends Controller
         $units = LabInventoryCatalogService::DEFAULT_UNITS;
 
         $items = $this->checkupService->getChecklistItemsWithAlerts();
+        $supplyOrders = $this->checkupService->getSupplyOrders();
         $summary = $this->checkupService->getDashboardSummary();
         $recentCheckups = LabInventoryCheckup::orderByDesc('checkup_date')
             ->orderByDesc('id')
@@ -49,6 +52,7 @@ class LabInventoryCheckupController extends Controller
         return view('lab.inventory-checkup.index', [
             'hospital' => $hospital,
             'items' => $items,
+            'supplyOrders' => $supplyOrders,
             'summary' => $summary,
             'recentCheckups' => $recentCheckups,
             'categories' => $categories,
@@ -106,6 +110,68 @@ class LabInventoryCheckupController extends Controller
         return redirect()
             ->route('lab.inventory-checkup.index')
             ->with('status', 'Item removed from active inventory checklist.');
+    }
+
+    public function storeSupplyOrder(Request $request): RedirectResponse|JsonResponse
+    {
+        $user = $this->authorizeCheckupAccess();
+
+        $validated = $request->validate([
+            'inventory_item_id' => ['nullable', 'integer'],
+            'item_name' => ['required', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:120'],
+            'brand' => ['nullable', 'string', 'max:120'],
+            'unit' => ['nullable', 'string', 'max:50'],
+            'ordered_quantity' => ['required', 'numeric', 'min:0.01'],
+            'source' => ['nullable', 'in:nil_report,low_stock,manual'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $order = $this->checkupService->addSupplyOrder($validated, $user);
+
+        AuditLoggerService::log(
+            'lab_supply_order_added',
+            'Added Lab Supply Order to Waiting List: '.$order->item_name.' ('.$order->ordered_quantity.' '.$order->unit.')',
+            LabInventorySupplyOrder::class,
+            $order->id
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json(['ok' => true, 'order' => $order]);
+        }
+
+        return back()->with('status', 'Added to Waiting Supply List: '.$order->item_name);
+    }
+
+    public function receiveSupplyOrder(Request $request, LabInventorySupplyOrder $order): RedirectResponse|JsonResponse
+    {
+        $user = $this->authorizeCheckupAccess();
+
+        $validated = $request->validate([
+            'lot_number' => ['nullable', 'string', 'max:100'],
+            'expiry_date' => ['nullable', 'date'],
+            'received_quantity' => ['required', 'numeric', 'min:0.01'],
+            'category' => ['nullable', 'string', 'max:120'],
+            'brand' => ['nullable', 'string', 'max:120'],
+            'unit' => ['nullable', 'string', 'max:50'],
+            'supplied_by' => ['nullable', 'string', 'max:255'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $updated = $this->checkupService->markSupplyOrderSupplied($order, $validated, $user);
+
+        AuditLoggerService::log(
+            'lab_supply_order_supplied',
+            'Marked ordered item as Supplied & updated Inventory: '.$updated->item_name.' (Lot: '.($updated->lot_number ?: 'N/A').')',
+            LabInventorySupplyOrder::class,
+            $updated->id
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json(['ok' => true, 'order' => $updated]);
+        }
+
+        return back()->with('status', 'Marked as Supplied & Inventory updated: '.$updated->item_name);
     }
 
     public function store(Request $request): RedirectResponse

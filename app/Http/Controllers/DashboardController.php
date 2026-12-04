@@ -103,8 +103,8 @@ class DashboardController extends Controller
         // Trend series for Chart.js matching filtered period
         $weeklyTrend = $this->kpiService->getWeeklyTrend($startDate, $endDate);
 
-        // Universal Live Lab Tests Stock Market Chart initial payload (all tests selected -> single cumulative curve)
-        $labTestTimeline = $this->lmsParser->getTimelineData('1d', ['ALL'], 'total');
+        // Universal Live Lab Tests Stock Market Chart initial payload (all tests selected -> single cumulative curve, default 1 Month)
+        $labTestTimeline = $this->lmsParser->getTimelineData('1m', ['ALL'], 'total');
         $labCatalog = LmsLabReportParserService::getFormattedCatalog();
         $labTypesMeta = LmsLabReportParserService::LAB_TYPES;
         $deptConflicts = ($isRestricted && $userDepartmentSlug)

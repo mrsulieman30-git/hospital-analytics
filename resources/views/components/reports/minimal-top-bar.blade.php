@@ -26,9 +26,22 @@
                     {{ $formCode }}
                 </span>
                 @if($mode === 'edit')
+                    @php
+                        $statusBadgeText = match ($report?->status ?? 'draft') {
+                            'approved' => 'Approved',
+                            'submitted' => 'Submitted',
+                            'returned' => 'Returned',
+                            default => 'Saved Draft',
+                        };
+                    @endphp
                     <span class="text-[11px] font-semibold text-[var(--color-primary)] shrink-0">
-                        &bull; {{ ($report?->status ?? 'draft') === 'submitted' ? 'Submitted' : 'Saved Draft' }}
+                        &bull; {{ $statusBadgeText }}
                     </span>
+                    @if(($report?->status ?? null) === 'approved' && !(auth()->check() && (auth()->user()->isAdmin() || auth()->user()->isAnalyticsOfficer())))
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/40 shrink-0">
+                            Admin Must Approve Update
+                        </span>
+                    @endif
                 @endif
             </div>
         </div>
@@ -90,18 +103,33 @@
                     <i data-lucide="eye" class="w-3.5 h-3.5"></i>
                     <span>Preview</span>
                 </button>
-                <button type="button" @click="saveDraft()"
-                        class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold"
-                        title="Save draft to server now and stay on this page">
-                    <i data-lucide="save" class="w-3.5 h-3.5"></i>
-                    <span class="hidden sm:inline">Save Draft</span>
-                </button>
-                <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                @if(($mode ?? 'create') !== 'edit' || ($report?->status ?? 'draft') === 'draft' || ($report?->status ?? 'draft') === 'returned')
+                    <button type="button" @click="saveDraft()"
+                            class="btn btn-secondary btn-xs py-1 px-2.5 text-xs font-semibold"
+                            title="Save draft to server now and stay on this page">
+                        <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                        <span class="hidden sm:inline">Save Draft</span>
+                    </button>
+                @endif
+                @php
+                    $isEditModeBar = ($mode ?? 'create') === 'edit';
+                    $isApprovedBar = ($report?->status ?? null) === 'approved';
+                    $isApproverBar = auth()->check() && (auth()->user()->isAdmin() || auth()->user()->isAnalyticsOfficer());
+                    $primaryActionText = $isEditModeBar
+                        ? ($isApprovedBar && ! $isApproverBar ? 'Submit Update (Approval)' : 'Update')
+                        : 'Submit Report';
+                @endphp
+                <button type="button" @click="submitAndApprove()" :disabled="{{ $isEditModeBar ? 'false' : 'alreadySubmitted' }}"
                         class="btn btn-primary btn-xs py-1 px-3 text-xs font-bold"
-                        :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
-                        :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'">
-                    <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
-                    <span x-text="alreadySubmitted ? 'Already Submitted' : 'Submit Report'">Submit Report</span>
+                        @if(! $isEditModeBar)
+                            data-submitted-frozen="1"
+                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
+                            :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'"
+                        @else
+                            title="{{ $isApprovedBar && ! $isApproverBar ? 'Submit proposed update for Admin approval (old approved data remains until approved)' : 'Save and update this report' }}"
+                        @endif>
+                    <i data-lucide="{{ $isEditModeBar ? 'save' : 'send' }}" class="w-3.5 h-3.5"></i>
+                    <span>{{ $primaryActionText }}</span>
                 </button>
             </div>
         </div>

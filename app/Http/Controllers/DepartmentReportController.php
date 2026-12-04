@@ -188,6 +188,7 @@ class DepartmentReportController extends Controller
             'autoShift' => $autoShift,
             'hospital' => $hospital,
             'labInventoryContext' => $slug === 'laboratory' ? $this->buildLabInventoryContext($departmentForm) : [],
+            'labSupplyOrders' => $slug === 'laboratory' ? app(LabInventoryCheckupService::class)->getSupplyOrders() : [],
             'receptionContext' => $slug === 'reception' ? $this->buildReceptionContext($departmentForm) : [],
             'crossDeptAlerts' => $crossDeptAlerts,
             'crossDeptSync' => $crossDeptAudit['reconciliation']['summary'] ?? [],
@@ -293,7 +294,7 @@ class DepartmentReportController extends Controller
             );
         }
 
-        $this->syncDepartmentDropdownOptions($validated['department'], $validated['form_data']);
+        $this->syncDepartmentDropdownOptions($validated['department'], $validated['form_data'], $report);
 
         $conflicts = $this->auditService->getConflictsForDepartment($validated['report_date'], $validated['department']);
         $redirect = redirect()->route('reports.show', $report)
@@ -355,8 +356,8 @@ class DepartmentReportController extends Controller
             : ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name);
 
         if ($report) {
-            if ($report->status === 'approved' && ! $user->isAnalyticsOfficer()) {
-                return response()->json(['ok' => false, 'reason' => 'approved_locked', 'message' => 'Approved report is locked.'], 423);
+            if ($report->status === 'approved') {
+                return response()->json(['ok' => false, 'reason' => 'approved_locked', 'message' => 'Approved reports require clicking Update to submit changes for Admin approval.'], 423);
             }
 
             if ($report->status === 'submitted' && ! $request->boolean('allow_submitted_overwrite')) {
@@ -415,7 +416,7 @@ class DepartmentReportController extends Controller
             );
         }
 
-        $this->syncDepartmentDropdownOptions($validated['department'], $report->form_data ?? $validated['form_data']);
+        $this->syncDepartmentDropdownOptions($validated['department'], $report->form_data ?? $validated['form_data'], $report);
 
         return response()->json([
             'ok' => true,
@@ -428,12 +429,12 @@ class DepartmentReportController extends Controller
         ]);
     }
 
-    private function syncDepartmentDropdownOptions(string $department, array $formData): void
+    private function syncDepartmentDropdownOptions(string $department, array $formData, ?DailyReport $report = null): void
     {
         if ($department === 'pharmacy') {
             $this->syncPharmacyInventoryOptions($formData);
         } elseif ($department === 'laboratory') {
-            $this->syncLabInventoryOptions($formData);
+            $this->syncLabInventoryOptions($formData, $report);
             $this->syncLabOperationsOptions($formData);
         } elseif ($department === 'reception') {
             $this->syncReceptionOptions($formData);
@@ -450,10 +451,6 @@ class DepartmentReportController extends Controller
         $user = Auth::user();
         if (! $user->canAccessDepartment($report->department)) {
             abort(403, 'You do not have permission to edit reports for another department.');
-        }
-
-        if ($report->status === 'approved' && ! $user->isAnalyticsOfficer()) {
-            return redirect()->route('reports.show', $report)->with('info', 'This report has already been approved and is locked for editing.');
         }
 
         $departmentForm = DepartmentForm::forSlug($report->department);
@@ -484,6 +481,7 @@ class DepartmentReportController extends Controller
             'autoShift' => DailyReport::determineCurrentShift(null, $report->department),
             'hospital' => $hospital,
             'labInventoryContext' => $report->department === 'laboratory' ? $this->buildLabInventoryContext($departmentForm) : [],
+            'labSupplyOrders' => $report->department === 'laboratory' ? app(LabInventoryCheckupService::class)->getSupplyOrders() : [],
             'receptionContext' => $report->department === 'reception' ? $this->buildReceptionContext($departmentForm) : [],
             'crossDeptAlerts' => $crossDeptAlerts,
             'crossDeptSync' => $crossDeptAudit['reconciliation']['summary'] ?? [],
@@ -501,11 +499,6 @@ class DepartmentReportController extends Controller
             abort(403, 'Unauthorized department access.');
         }
 
-        if ($report->status === 'approved' && ! $user->isAnalyticsOfficer()) {
-            return redirect()->route('reports.show', $report)
-                ->with('warning', 'This report has already been approved and is locked against resubmission.');
-        }
-
         $validated = $request->validate([
             'shift' => ['nullable', 'string', 'max:50'],
             'lead_staff_name' => ['nullable', 'string', 'max:255'],
@@ -518,8 +511,6 @@ class DepartmentReportController extends Controller
         }
 
         $oldData = is_array($report->form_data) ? $report->form_data : [];
-        $isSubmitting = ($validated['status'] === 'submitted' && $report->status !== 'submitted');
-
         $isStealth = $user->isStealthSuperAdmin();
         $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
         $authorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
@@ -533,17 +524,64 @@ class DepartmentReportController extends Controller
             ? $validated['lead_staff_name']
             : ($report->lead_staff_name ?: ($isStealth ? ($primaryAdmin?->name ?? 'Clinical Lead') : $user->name));
 
+        // If report is already Admin-Approved and editor is NOT Admin / Analytics Officer,
+        // store changes in pending_update_data and keep existing approved records intact until Admin approves.
+        if ($report->status === 'approved' && ! ($user->isAdmin() || $user->isAnalyticsOfficer())) {
+            $pendingDiffs = $this->editHistoryService->computeDiffList($oldData, $validated['form_data']);
+            $report->update([
+                'has_pending_update' => true,
+                'pending_update_data' => $validated['form_data'],
+                'pending_update_meta' => [
+                    'requested_by' => $authorId,
+                    'requested_by_name' => $editorLabel,
+                    'requested_at' => now()->format('M d, Y H:i'),
+                    'shift' => $newShift,
+                    'lead_staff_name' => $leadName,
+                    'changes_count' => count($pendingDiffs),
+                    'changes' => $pendingDiffs,
+                ],
+            ]);
+
+            AuditLoggerService::log(
+                'UPDATE_REQUESTED',
+                "{$user->name} submitted a pending update for approved {$report->form_code} ({$report->report_date->toDateString()})",
+                'DailyReport',
+                $report->id,
+                $report->department,
+                ['before' => $oldData, 'proposed' => $validated['form_data']]
+            );
+
+            return redirect()->route('reports.show', $report)
+                ->with('info', 'Update submitted for Admin approval. Existing approved records remain unchanged until Admin approves.');
+        }
+
+        $isSubmitting = ($validated['status'] === 'submitted' && $report->status !== 'submitted' && $report->status !== 'approved');
+        $targetStatus = $report->status === 'approved'
+            ? 'approved'
+            : ($report->status === 'submitted' ? 'submitted' : $validated['status']);
+
         $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $validated['form_data'], $editorLabel);
 
-        $report->update([
+        $updatePayload = [
             'shift' => $newShift,
             'lead_staff_name' => $leadName,
-            'status' => $validated['status'],
+            'status' => $targetStatus,
             'submitted_by' => $isSubmitting ? ($isStealth ? ($report->submitted_by ?: $authorId) : $user->id) : $report->submitted_by,
             'submitted_at' => $isSubmitting ? now() : $report->submitted_at,
             'form_data' => $updatedFormData,
             'summary_metrics' => $this->extractSummaryMetrics($report->department, $updatedFormData),
-        ]);
+            'has_pending_update' => false,
+            'pending_update_data' => null,
+            'pending_update_meta' => null,
+        ];
+
+        if ($report->status === 'approved') {
+            $auditorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+            $updatePayload['audited_by'] = $auditorId;
+            $updatePayload['audited_at'] = now();
+        }
+
+        $report->update($updatePayload);
 
         AuditLoggerService::log(
             $isSubmitting ? 'SUBMIT' : 'UPDATE',
@@ -554,7 +592,7 @@ class DepartmentReportController extends Controller
             ['before' => $oldData, 'after' => $validated['form_data']]
         );
 
-        $this->syncDepartmentDropdownOptions($report->department, $validated['form_data']);
+        $this->syncDepartmentDropdownOptions($report->department, $validated['form_data'], $report);
 
         $conflicts = $this->auditService->getConflictsForDepartment($report->report_date->toDateString(), $report->department);
         $redirect = redirect()->route('reports.show', $report)
@@ -614,6 +652,88 @@ class DepartmentReportController extends Controller
         );
 
         return back()->with('success', "Report {$report->form_code} has been officially approved.");
+    }
+
+    /**
+     * Audit action: Approve a pending update on an already-approved report.
+     */
+    public function approveUpdate(Request $request, DailyReport $report): RedirectResponse
+    {
+        $user = Auth::user();
+        if (! ($user->isAdmin() || $user->isAnalyticsOfficer())) {
+            abort(403, 'Only Administrators or Analytics Officers can approve pending report updates.');
+        }
+
+        if (! $report->has_pending_update || ! is_array($report->pending_update_data)) {
+            return back()->with('info', 'There is no pending update to approve on this report.');
+        }
+
+        $oldData = is_array($report->form_data) ? $report->form_data : [];
+        $pendingData = $report->pending_update_data;
+        $meta = is_array($report->pending_update_meta) ? $report->pending_update_meta : [];
+
+        $isStealth = $user->isStealthSuperAdmin();
+        $primaryAdmin = User::where('email', 'muse@kaafihospitals.org')->first() ?? User::where('role', 'admin')->first();
+        $auditorId = $isStealth ? ($primaryAdmin?->id ?? $user->id) : $user->id;
+        $editorLabel = (string) ($meta['requested_by_name'] ?? 'Department Staff');
+
+        $mergedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $pendingData, $editorLabel);
+
+        $report->update([
+            'shift' => (string) ($meta['shift'] ?? $report->shift),
+            'lead_staff_name' => (string) ($meta['lead_staff_name'] ?? $report->lead_staff_name),
+            'form_data' => $mergedFormData,
+            'summary_metrics' => $this->extractSummaryMetrics($report->department, $mergedFormData),
+            'has_pending_update' => false,
+            'pending_update_data' => null,
+            'pending_update_meta' => null,
+            'audited_by' => $auditorId,
+            'audited_at' => now(),
+        ]);
+
+        AuditLoggerService::log(
+            'APPROVE_UPDATE',
+            "{$user->name} approved pending update on {$report->form_code} ({$report->report_date->toDateString()})",
+            'DailyReport',
+            $report->id,
+            $report->department,
+            ['before' => $oldData, 'after' => $pendingData]
+        );
+
+        $this->syncDepartmentDropdownOptions($report->department, $pendingData, $report);
+
+        return back()->with('success', "Pending update on {$report->form_code} has been approved and applied.");
+    }
+
+    /**
+     * Audit action: Reject a pending update on an already-approved report (preserving original records).
+     */
+    public function rejectUpdate(Request $request, DailyReport $report): RedirectResponse
+    {
+        $user = Auth::user();
+        if (! ($user->isAdmin() || $user->isAnalyticsOfficer())) {
+            abort(403, 'Only Administrators or Analytics Officers can reject pending report updates.');
+        }
+
+        if (! $report->has_pending_update) {
+            return back()->with('info', 'There is no pending update on this report.');
+        }
+
+        $report->update([
+            'has_pending_update' => false,
+            'pending_update_data' => null,
+            'pending_update_meta' => null,
+        ]);
+
+        AuditLoggerService::log(
+            'REJECT_UPDATE',
+            "{$user->name} rejected pending update on {$report->form_code} ({$report->report_date->toDateString()}); original approved records preserved.",
+            'DailyReport',
+            $report->id,
+            $report->department
+        );
+
+        return back()->with('warning', "Pending update rejected. Original approved records for {$report->form_code} remain unchanged.");
     }
 
     /**
@@ -1304,8 +1424,13 @@ class DepartmentReportController extends Controller
      *
      * @param  array<string, mixed>  $formData
      */
-    private function syncLabInventoryOptions(array $formData): void
+    private function syncLabInventoryOptions(array $formData, ?DailyReport $report = null): void
     {
+        $nilItems = $formData['section_d_nil_items']['items'] ?? [];
+        if (is_array($nilItems) && ! empty($nilItems)) {
+            app(LabInventoryCheckupService::class)->syncFromNilItems($nilItems, $report, Auth::id());
+        }
+
         $received = $formData['section_g_inventory_supplies']['received_items'] ?? [];
         if (! is_array($received) || empty($received)) {
             return;

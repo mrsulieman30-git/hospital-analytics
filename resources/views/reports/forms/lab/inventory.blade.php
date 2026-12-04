@@ -152,6 +152,155 @@
         </template>
     </div>
 
+    {{-- 2.5. LIVE LAB SUPPLIES STATUS REGISTER (NIL & ORDERED ITEMS — WAITING vs SUPPLIED) --}}
+    <div x-data="{
+            supplyOrders: @json(array_values($labSupplyOrders ?? []), JSON_UNESCAPED_SLASHES),
+            orderFilter: 'all',
+            activeOrder: null,
+            recvQty: 1,
+            recvLot: '',
+            recvExpiry: '',
+            recvSaving: false,
+            get filteredOrders() {
+                return (this.supplyOrders || []).filter(o => {
+                    if (this.orderFilter === 'waiting') return o.status === 'waiting';
+                    if (this.orderFilter === 'supplied') return o.status === 'supplied';
+                    return true;
+                });
+            },
+            startReceive(ord) {
+                this.activeOrder = ord;
+                this.recvQty = ord.ordered_quantity || 1;
+                this.recvLot = ord.lot_number || '';
+                this.recvExpiry = ord.expiry_date || '';
+            },
+            async confirmReceive() {
+                if (!this.activeOrder || this.recvSaving) return;
+                this.recvSaving = true;
+                try {
+                    const res = await fetch('/laboratory/inventory-checkup/supply-orders/' + this.activeOrder.id + '/receive', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || @json(csrf_token()),
+                        },
+                        body: JSON.stringify({
+                            received_quantity: this.recvQty,
+                            lot_number: this.recvLot,
+                            expiry_date: this.recvExpiry,
+                        }),
+                    });
+                    const data = await res.json();
+                    if (res.ok && data?.ok && data.order) {
+                        const idx = this.supplyOrders.findIndex(x => x.id === data.order.id);
+                        if (idx >= 0) {
+                            this.supplyOrders[idx] = {
+                                ...this.supplyOrders[idx],
+                                status: 'supplied',
+                                lot_number: data.order.lot_number,
+                                expiry_date: data.order.expiry_date ? String(data.order.expiry_date).substring(0, 10) : '',
+                                received_quantity: data.order.received_quantity,
+                                supplied_by: data.order.supplied_by,
+                                supplied_at: 'Just now',
+                            };
+                        }
+                        this.activeOrder = null;
+                    }
+                } finally {
+                    this.recvSaving = false;
+                }
+            }
+         }"
+         class="hc-card border border-[var(--hc-border)] space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h4 class="text-xs font-black uppercase tracking-wider text-[var(--hc-text)] flex items-center gap-2">
+                    <i data-lucide="clipboard-list" class="w-4 h-4 text-[var(--color-primary)]"></i>
+                    <span x-text="$store.app.t('lab_supply_waiting_list', 'NIL & Ordered Supplies Status (Waiting vs Supplied)')">
+                        NIL &amp; Ordered Supplies Status (Waiting vs Supplied)
+                    </span>
+                </h4>
+                <p class="text-[11px] text-[var(--hc-text-muted)] mt-0.5">
+                    Verify from your bench whether NIL-reported or ordered supplies have been delivered.
+                </p>
+            </div>
+            <div class="flex items-center gap-1.5 text-[11px] font-bold">
+                <button type="button" @click="orderFilter = 'all'" class="px-2 py-0.5 rounded-md border cursor-pointer"
+                        :class="orderFilter === 'all' ? 'bg-[var(--color-primary)] text-white border-[var(--color-primary)]' : 'bg-[var(--hc-surface-alt)] border-[var(--hc-border)] text-[var(--hc-text-muted)]'">All (<span x-text="supplyOrders.length"></span>)</button>
+                <button type="button" @click="orderFilter = 'waiting'" class="px-2 py-0.5 rounded-md border cursor-pointer"
+                        :class="orderFilter === 'waiting' ? 'bg-amber-500 text-slate-950 border-amber-500' : 'bg-[var(--hc-surface-alt)] border-[var(--hc-border)] text-[var(--hc-text-muted)]'">Waiting</button>
+                <button type="button" @click="orderFilter = 'supplied'" class="px-2 py-0.5 rounded-md border cursor-pointer"
+                        :class="orderFilter === 'supplied' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-[var(--hc-surface-alt)] border-[var(--hc-border)] text-[var(--hc-text-muted)]'">Supplied</button>
+            </div>
+        </div>
+
+        <template x-if="filteredOrders.length === 0">
+            <div class="py-4 text-center text-xs text-[var(--hc-text-muted)]">
+                No NIL or ordered supply requests currently in this view.
+            </div>
+        </template>
+
+        <template x-if="filteredOrders.length > 0">
+            <div class="overflow-x-auto border border-[var(--hc-border)] rounded-xl">
+                <table class="w-full text-xs text-left border-collapse">
+                    <thead class="bg-[var(--hc-surface-alt)] text-[10px] uppercase tracking-wider text-[var(--hc-text-muted)] border-b border-[var(--hc-border)]">
+                        <tr>
+                            <th class="px-3 py-2 font-bold">Item &amp; Source</th>
+                            <th class="px-3 py-2 font-bold">Status</th>
+                            <th class="px-3 py-2 font-bold">Lot &amp; Expiry</th>
+                            <th class="px-3 py-2 font-bold">Qty &amp; Received By</th>
+                            <th class="px-3 py-2 font-bold text-right">Update</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[var(--hc-border)]">
+                        <template x-for="ord in filteredOrders" :key="'secg-ord-' + ord.id">
+                            <tr>
+                                <td class="px-3 py-2 font-semibold text-[var(--hc-text)]">
+                                    <span x-text="ord.item_name"></span>
+                                    <span class="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                          x-text="ord.source === 'nil_report' ? 'NIL' : (ord.source === 'low_stock' ? 'Low Stock' : 'Ordered')"></span>
+                                </td>
+                                <td class="px-3 py-2">
+                                    <span x-show="ord.status === 'waiting'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-slate-950">WAITING</span>
+                                    <span x-show="ord.status === 'supplied'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white">SUPPLIED</span>
+                                </td>
+                                <td class="px-3 py-2 font-mono text-[11px]">
+                                    <span x-text="ord.lot_number ? ('Lot: ' + ord.lot_number) : '—'"></span>
+                                    <span x-show="ord.expiry_date" class="text-[var(--hc-text-muted)] ml-1" x-text="'Exp: ' + ord.expiry_date"></span>
+                                </td>
+                                <td class="px-3 py-2 text-[11px]">
+                                    <span x-text="(ord.received_quantity || ord.ordered_quantity) + ' ' + ord.unit"></span>
+                                    <span x-show="ord.supplied_by" class="text-emerald-600 ml-1" x-text="'(' + ord.supplied_by + ')'"></span>
+                                </td>
+                                <td class="px-3 py-2 text-right">
+                                    <button type="button" x-show="ord.status === 'waiting'" @click="startReceive(ord)"
+                                            class="btn btn-primary btn-xs">Mark Received</button>
+                                    <span x-show="ord.status === 'supplied'" class="text-[10px] font-bold text-emerald-600">In Stock</span>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </template>
+
+        <div x-show="activeOrder" x-cloak class="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-300 dark:border-amber-800 space-y-2">
+            <div class="text-xs font-bold text-slate-900 dark:text-white flex items-center justify-between">
+                <span x-text="'Mark Received: ' + (activeOrder?.item_name || '')"></span>
+                <button type="button" @click="activeOrder = null" class="text-slate-400 hover:text-slate-600">&times;</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input type="number" step="0.01" min="0.01" x-model="recvQty" placeholder="Qty Received" class="form-input text-xs font-mono">
+                <input type="text" x-model="recvLot" placeholder="Lot #" class="form-input text-xs font-mono">
+                <input type="date" x-model="recvExpiry" class="form-input text-xs font-mono">
+                <button type="button" @click="confirmReceive()" :disabled="recvSaving" class="btn btn-primary btn-xs font-bold">
+                    <span x-text="recvSaving ? 'Updating...' : 'Confirm Supplied'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
     {{-- 3. COMPACT FOOTER WITH EXPANDABLE REPORTING HELP --}}
     <div class="hc-card bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] py-3 px-4 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -172,12 +321,12 @@
                     <i data-lucide="save" class="w-3.5 h-3.5"></i>
                     <span>Save Draft</span>
                 </button>
-                <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                <button type="button" @click="submitAndApprove()" :disabled="!isEditMode && alreadySubmitted" :data-submitted-frozen="(!isEditMode && alreadySubmitted) ? '1' : null"
                         class="btn btn-primary btn-xs py-1.5 px-3 font-bold"
-                        :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''"
-                        :title="alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit'">
-                    <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
-                    <span x-text="alreadySubmitted ? 'Already Submitted' : 'Submit Report'">Submit Report</span>
+                        :class="(!isEditMode && alreadySubmitted) ? 'opacity-50 cursor-not-allowed' : ''"
+                        :title="isEditMode ? ((isApprovedReport && !canDirectApprove) ? 'Submit proposed update for Admin approval' : 'Save and update this report') : (alreadySubmitted ? 'Already submitted — frozen to prevent duplicate submissions' : 'Submit official report for Analytics Audit')">
+                    <i :data-lucide="(!isEditMode && alreadySubmitted) ? 'lock' : 'send'" class="w-3.5 h-3.5"></i>
+                    <span x-text="isEditMode ? ((isApprovedReport && !canDirectApprove) ? 'Submit Update (Approval)' : 'Update') : (alreadySubmitted ? 'Already Submitted' : 'Submit Report')">Submit Report</span>
                 </button>
             </div>
         </div>

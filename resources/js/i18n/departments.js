@@ -304,6 +304,10 @@ export const laboratoryPhrases = {
     'Stock OK': 'Bakhaarku Waa Wacan Yahay',
     'Resupply Order (<=20%)': 'Dalab Soo Celin ah (<=20%)',
     'Near 20% — Order Soon': 'U Dhow 20% — Dalbo Dhowaan',
+    'NIL & Ordered Supplies Status (Waiting vs Supplied)': 'Xaaladda Alaabta NIL & La Dalbaday (Sugaya vs La Keenay)',
+    'Mark Received': 'Calaamadee in La Helay',
+    'WAITING (Not Supplied)': 'SUGAYA (Weli Lama Keenin)',
+    'SUPPLIED / RECEIVED': 'LA KEENAY / LA HELAY',
 };
 
 export const laboratoryPatterns = [

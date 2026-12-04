@@ -16,6 +16,7 @@ class DailyReport extends Model
         'form_code',
         'lead_staff_name',
         'status',
+        'has_pending_update',
         'created_by',
         'submitted_by',
         'audited_by',
@@ -23,6 +24,8 @@ class DailyReport extends Model
         'audited_at',
         'audit_feedback',
         'form_data',
+        'pending_update_data',
+        'pending_update_meta',
         'summary_metrics',
     ];
 
@@ -30,7 +33,10 @@ class DailyReport extends Model
         'report_date' => 'date',
         'submitted_at' => 'datetime',
         'audited_at' => 'datetime',
+        'has_pending_update' => 'boolean',
         'form_data' => 'array',
+        'pending_update_data' => 'array',
+        'pending_update_meta' => 'array',
         'summary_metrics' => 'array',
     ];
 

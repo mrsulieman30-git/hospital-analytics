@@ -96,7 +96,10 @@ function emergencyReportForm() {
     diedInErCount: {{ max(0, (int)($formData['section_e_mortality']['died_in_er_count'] ?? 0)) }},
 
     // Autosave State & Methods
-    alreadySubmitted: {{ in_array($report?->status ?? null, ['submitted', 'approved'], true) ? 'true' : 'false' }},
+    isEditMode: {{ ($mode ?? 'create') === 'edit' ? 'true' : 'false' }},
+    isApprovedReport: {{ ($report?->status ?? null) === 'approved' ? 'true' : 'false' }},
+    canDirectApprove: {{ auth()->check() && (auth()->user()->isAdmin() || auth()->user()->isAnalyticsOfficer()) ? 'true' : 'false' }},
+    alreadySubmitted: {{ ($mode ?? 'create') !== 'edit' && in_array($report?->status ?? null, ['submitted', 'approved'], true) ? 'true' : 'false' }},
     openA4Preview: false,
     autosaveStatus: 'idle',
     lastAutosavedAt: null,
@@ -259,7 +262,7 @@ function emergencyReportForm() {
     },
 
     submitAndApprove() {
-        if (this.alreadySubmitted) {
+        if (this.alreadySubmitted && !this.isEditMode) {
             return;
         }
         this.clearAutosave();
@@ -271,6 +274,10 @@ function emergencyReportForm() {
     },
 
     async saveDraft() {
+        if (this.isEditMode && {{ in_array($report?->status ?? null, ['submitted', 'approved'], true) ? 'true' : 'false' }}) {
+            this.submitAndApprove();
+            return;
+        }
         if (window.HospitalReportAutosave) {
             this.performAutosave();
             await window.HospitalReportAutosave.saveNow(this, 'er-submit-form');
@@ -1097,11 +1104,11 @@ function emergencyReportForm() {
                         <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
                         <span>Back to Edit</span>
                     </button>
-                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                    <button type="button" @click="submitAndApprove()" :disabled="!isEditMode && alreadySubmitted" :data-submitted-frozen="(!isEditMode && alreadySubmitted) ? '1' : null"
                             class="btn btn-primary btn-sm font-bold"
-                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''">
-                        <i :data-lucide="alreadySubmitted ? 'lock' : 'check-circle'" class="w-4 h-4"></i>
-                        <span x-text="alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report'">Approve &amp; Submit Official Report</span>
+                            :class="(!isEditMode && alreadySubmitted) ? 'opacity-50 cursor-not-allowed' : ''">
+                        <i :data-lucide="(!isEditMode && alreadySubmitted) ? 'lock' : 'check-circle'" class="w-4 h-4"></i>
+                        <span x-text="isEditMode ? ((isApprovedReport && !canDirectApprove) ? 'Submit Update (Approval)' : 'Update') : (alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report')">Approve &amp; Submit Official Report</span>
                     </button>
                     <button type="button" @click="openA4Preview = false" class="btn btn-ghost btn-sm text-[var(--hc-text-muted)]">
                         <i data-lucide="x" class="w-4 h-4"></i>
@@ -1262,11 +1269,11 @@ function emergencyReportForm() {
                         <i data-lucide="save" class="w-3.5 h-3.5"></i>
                         <span>Save as Draft</span>
                     </button>
-                    <button type="button" @click="submitAndApprove()" :disabled="alreadySubmitted" data-submitted-frozen="1"
+                    <button type="button" @click="submitAndApprove()" :disabled="!isEditMode && alreadySubmitted" :data-submitted-frozen="(!isEditMode && alreadySubmitted) ? '1' : null"
                             class="btn btn-primary font-bold"
-                            :class="alreadySubmitted ? 'opacity-50 cursor-not-allowed' : ''">
-                        <i :data-lucide="alreadySubmitted ? 'lock' : 'send'" class="w-4 h-4"></i>
-                        <span x-text="alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report'">Approve &amp; Submit Official Report</span>
+                            :class="(!isEditMode && alreadySubmitted) ? 'opacity-50 cursor-not-allowed' : ''">
+                        <i :data-lucide="(!isEditMode && alreadySubmitted) ? 'lock' : 'send'" class="w-4 h-4"></i>
+                        <span x-text="isEditMode ? ((isApprovedReport && !canDirectApprove) ? 'Submit Update (Approval)' : 'Update') : (alreadySubmitted ? 'Already Submitted (Frozen)' : 'Approve & Submit Official Report')">Approve &amp; Submit Official Report</span>
                     </button>
                 </div>
             </div>

@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\DailyReport;
 use App\Models\LabInventoryCheckup;
 use App\Models\LabInventoryCheckupEntry;
 use App\Models\LabInventoryItem;
+use App\Models\LabInventorySupplyOrder;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
@@ -90,6 +92,31 @@ class LabInventoryCheckupService
                 $table->string('stock_status', 30)->default('adequate');
                 $table->boolean('needs_restock')->default(false);
                 $table->text('remarks')->nullable();
+                $table->timestamps();
+            });
+        }
+
+        if (! Schema::hasTable('lab_inventory_supply_orders')) {
+            Schema::create('lab_inventory_supply_orders', function (Blueprint $table): void {
+                $table->id();
+                $table->foreignId('inventory_item_id')->nullable()->constrained('lab_inventory_items')->nullOnDelete();
+                $table->foreignId('daily_report_id')->nullable()->constrained('daily_reports')->nullOnDelete();
+                $table->string('item_name');
+                $table->string('item_key')->index();
+                $table->string('category')->nullable();
+                $table->string('brand')->nullable();
+                $table->string('unit', 50)->default('Kit');
+                $table->decimal('ordered_quantity', 10, 2)->default(1);
+                $table->string('status', 30)->default('waiting')->index();
+                $table->string('source', 30)->default('manual');
+                $table->string('lot_number', 100)->nullable();
+                $table->date('expiry_date')->nullable();
+                $table->decimal('received_quantity', 10, 2)->nullable();
+                $table->string('requested_by')->nullable();
+                $table->timestamp('requested_at')->nullable();
+                $table->string('supplied_by')->nullable();
+                $table->timestamp('supplied_at')->nullable();
+                $table->text('notes')->nullable();
                 $table->timestamps();
             });
         }
@@ -257,9 +284,239 @@ class LabInventoryCheckupService
                 $existing->update($updates);
                 $syncedCount++;
             }
+
+            // If accepted in Section G, automatically resolve any waiting NIL/supply order for this item
+            $acceptance = trim((string) ($row['acceptance_status'] ?? 'Accepted & Stocked'));
+            if ($acceptance !== 'Rejected & Returned') {
+                $nameKey = $this->buildItemKey($itemName);
+                $waitingOrders = LabInventorySupplyOrder::where('status', 'waiting')
+                    ->where(function ($q) use ($nameKey, $itemKey): void {
+                        $q->where('item_key', $nameKey)->orWhere('item_key', $itemKey);
+                    })
+                    ->get();
+
+                foreach ($waitingOrders as $waitingOrder) {
+                    $waitingOrder->update([
+                        'status' => 'supplied',
+                        'lot_number' => $lotOrNull ?? $waitingOrder->lot_number,
+                        'expiry_date' => $expiryDate ?? $waitingOrder->expiry_date,
+                        'received_quantity' => $qtyReceived > 0 ? $qtyReceived : $waitingOrder->ordered_quantity,
+                        'supplied_by' => trim((string) ($row['received_by'] ?? '')) ?: 'Lab Section G Intake',
+                        'supplied_at' => now(),
+                    ]);
+                }
+            }
         }
 
         return $syncedCount;
+    }
+
+    /**
+     * Automatically add NIL-reported lab items from Section D into the Supply Waiting List.
+     *
+     * @param  array<int, array<string, mixed>>  $nilItems
+     */
+    public function syncFromNilItems(array $nilItems, ?DailyReport $report = null, ?int $userId = null): int
+    {
+        self::ensureTablesExist();
+        $synced = 0;
+
+        foreach ($nilItems as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $itemName = trim((string) ($row['item_name'] ?? ''));
+            if ($itemName === '') {
+                continue;
+            }
+
+            $itemKey = $this->buildItemKey($itemName);
+            $alreadyWaiting = LabInventorySupplyOrder::where('status', 'waiting')
+                ->where('item_key', $itemKey)
+                ->exists();
+
+            if ($alreadyWaiting) {
+                continue;
+            }
+
+            $linkedItem = LabInventoryItem::where('item_key', $itemKey)
+                ->orWhere('item_name', $itemName)
+                ->first();
+
+            LabInventorySupplyOrder::create([
+                'inventory_item_id' => $linkedItem?->id,
+                'daily_report_id' => $report?->id,
+                'item_name' => $itemName,
+                'item_key' => $itemKey,
+                'category' => trim((string) ($row['bench'] ?? '')) ?: ($linkedItem?->category),
+                'brand' => $linkedItem?->brand,
+                'unit' => trim((string) ($row['unit'] ?? '')) ?: ($linkedItem?->unit ?: 'Kit'),
+                'ordered_quantity' => max(1.0, (float) ($row['quantity'] ?? 1)),
+                'status' => 'waiting',
+                'source' => 'nil_report',
+                'requested_by' => $report?->lead_staff_name ?: ($userId ? User::find($userId)?->name : null),
+                'requested_at' => now(),
+                'notes' => trim((string) ($row['reason'] ?? $row['expected_restock'] ?? '')) ?: 'Reported as NIL in Laboratory daily operations',
+            ]);
+            $synced++;
+        }
+
+        return $synced;
+    }
+
+    /**
+     * Add an ordered/restock item onto the Lab Inventory Supply Waiting List.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function addSupplyOrder(array $data, ?User $user = null): LabInventorySupplyOrder
+    {
+        self::ensureTablesExist();
+
+        $itemName = trim((string) ($data['item_name'] ?? ''));
+        $itemKey = $this->buildItemKey($itemName);
+        $inventoryItem = ! empty($data['inventory_item_id'])
+            ? LabInventoryItem::find((int) $data['inventory_item_id'])
+            : LabInventoryItem::where('item_key', $itemKey)->first();
+
+        $existingWaiting = LabInventorySupplyOrder::where('status', 'waiting')
+            ->where('item_key', $itemKey)
+            ->first();
+
+        if ($existingWaiting) {
+            $existingWaiting->update([
+                'ordered_quantity' => max((float) $existingWaiting->ordered_quantity, (float) ($data['ordered_quantity'] ?? 1)),
+                'notes' => trim((string) ($data['notes'] ?? '')) ?: $existingWaiting->notes,
+            ]);
+
+            return $existingWaiting->fresh();
+        }
+
+        return LabInventorySupplyOrder::create([
+            'inventory_item_id' => $inventoryItem?->id,
+            'item_name' => $itemName,
+            'item_key' => $itemKey,
+            'category' => trim((string) ($data['category'] ?? '')) ?: ($inventoryItem?->category),
+            'brand' => trim((string) ($data['brand'] ?? '')) ?: ($inventoryItem?->brand),
+            'unit' => trim((string) ($data['unit'] ?? '')) ?: ($inventoryItem?->unit ?: 'Kit'),
+            'ordered_quantity' => max(0.01, (float) ($data['ordered_quantity'] ?? 1)),
+            'status' => 'waiting',
+            'source' => in_array(($data['source'] ?? 'manual'), ['nil_report', 'low_stock', 'manual'], true) ? $data['source'] : 'manual',
+            'requested_by' => $user?->name ?? 'Laboratory Staff',
+            'requested_at' => now(),
+            'notes' => trim((string) ($data['notes'] ?? '')) ?: null,
+        ]);
+    }
+
+    /**
+     * Mark a waiting supply order as received/supplied with lot & expiry and update live inventory checklist.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function markSupplyOrderSupplied(LabInventorySupplyOrder $order, array $data, User $user): LabInventorySupplyOrder
+    {
+        self::ensureTablesExist();
+
+        return DB::transaction(function () use ($order, $data, $user): LabInventorySupplyOrder {
+            $lotNumber = trim((string) ($data['lot_number'] ?? '')) ?: null;
+            $expiryRaw = trim((string) ($data['expiry_date'] ?? ''));
+            $expiryDate = $expiryRaw !== '' ? Carbon::parse($expiryRaw)->toDateString() : null;
+            $receivedQty = max(0.01, (float) ($data['received_quantity'] ?? $order->ordered_quantity));
+            $suppliedBy = trim((string) ($data['supplied_by'] ?? '')) ?: $user->name;
+            $notes = trim((string) ($data['notes'] ?? '')) ?: $order->notes;
+
+            $itemKey = $this->buildItemKey($order->item_name, $lotNumber);
+            $invItem = $order->inventory_item_id ? LabInventoryItem::find($order->inventory_item_id) : null;
+            if (! $invItem || ($lotNumber !== null && $invItem->lot_number !== null && $invItem->lot_number !== $lotNumber)) {
+                $invItem = LabInventoryItem::where('item_key', $itemKey)->first() ?: $invItem;
+            }
+
+            if ($invItem && ($lotNumber === null || $invItem->lot_number === null || $invItem->lot_number === $lotNumber)) {
+                $newCurrent = (float) $invItem->current_quantity + $receivedQty;
+                $invItem->update([
+                    'category' => trim((string) ($data['category'] ?? '')) ?: ($order->category ?? $invItem->category),
+                    'brand' => trim((string) ($data['brand'] ?? '')) ?: ($order->brand ?? $invItem->brand),
+                    'unit' => trim((string) ($data['unit'] ?? '')) ?: ($order->unit ?: $invItem->unit),
+                    'lot_number' => $lotNumber ?? $invItem->lot_number,
+                    'expiry_date' => $expiryDate ?? $invItem->expiry_date,
+                    'current_quantity' => $newCurrent,
+                    'baseline_quantity' => max((float) $invItem->baseline_quantity, $newCurrent),
+                    'is_active' => true,
+                    'last_verified_at' => now(),
+                    'last_verified_by' => $suppliedBy,
+                ]);
+            } else {
+                $invItem = LabInventoryItem::create([
+                    'item_key' => $itemKey,
+                    'item_name' => $order->item_name,
+                    'category' => trim((string) ($data['category'] ?? '')) ?: $order->category,
+                    'brand' => trim((string) ($data['brand'] ?? '')) ?: $order->brand,
+                    'unit' => trim((string) ($data['unit'] ?? '')) ?: ($order->unit ?: 'Kit'),
+                    'lot_number' => $lotNumber,
+                    'expiry_date' => $expiryDate,
+                    'baseline_quantity' => $receivedQty,
+                    'current_quantity' => $receivedQty,
+                    'source' => 'supplied_order',
+                    'last_verified_at' => now(),
+                    'last_verified_by' => $suppliedBy,
+                    'notes' => $notes,
+                    'is_active' => true,
+                    'created_by' => $user->id,
+                ]);
+            }
+
+            $order->update([
+                'inventory_item_id' => $invItem->id,
+                'status' => 'supplied',
+                'lot_number' => $lotNumber,
+                'expiry_date' => $expiryDate,
+                'received_quantity' => $receivedQty,
+                'supplied_by' => $suppliedBy,
+                'supplied_at' => now(),
+                'notes' => $notes,
+            ]);
+
+            return $order->fresh();
+        });
+    }
+
+    /**
+     * List waiting and supplied inventory orders so lab staff can verify supply status without leaving their bench.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getSupplyOrders(): array
+    {
+        self::ensureTablesExist();
+
+        return LabInventorySupplyOrder::orderByRaw("CASE WHEN status = 'waiting' THEN 0 ELSE 1 END")
+            ->orderByDesc('id')
+            ->limit(60)
+            ->get()
+            ->map(function (LabInventorySupplyOrder $o): array {
+                return [
+                    'id' => $o->id,
+                    'inventory_item_id' => $o->inventory_item_id,
+                    'daily_report_id' => $o->daily_report_id,
+                    'item_name' => $o->item_name,
+                    'category' => $o->category,
+                    'brand' => $o->brand,
+                    'unit' => $o->unit ?: 'Kit',
+                    'ordered_quantity' => (float) $o->ordered_quantity,
+                    'status' => $o->status,
+                    'source' => $o->source,
+                    'lot_number' => $o->lot_number,
+                    'expiry_date' => $o->expiry_date?->toDateString(),
+                    'received_quantity' => $o->received_quantity !== null ? (float) $o->received_quantity : null,
+                    'requested_by' => $o->requested_by,
+                    'requested_at' => $o->requested_at?->format('Y-m-d H:i'),
+                    'supplied_by' => $o->supplied_by,
+                    'supplied_at' => $o->supplied_at?->format('Y-m-d H:i'),
+                    'notes' => $o->notes,
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     /**

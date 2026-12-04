@@ -7,6 +7,7 @@ use App\Models\DepartmentForm;
 use App\Models\HospitalSetting;
 use App\Models\LabInventoryCheckup;
 use App\Models\LabInventoryItem;
+use App\Models\LabInventorySupplyOrder;
 use App\Models\QcReport;
 use App\Models\QcRun;
 use App\Models\User;
@@ -2665,12 +2666,11 @@ class HospitalAnalyticsPlatformTest extends TestCase
                 ->where('shift', $dept['shift'])
                 ->firstOrFail();
 
-            // Edit view freezes Review & Submit buttons across every department
+            // Edit view activates Update button across every department while store() still prevents duplicate creation
             $this->actingAs($admin)->get(route('reports.edit', $submittedReport))
                 ->assertOk()
-                ->assertSee('alreadySubmitted: true', false)
-                ->assertSee('data-submitted-frozen="1"', false)
-                ->assertSee('Review &amp; Submit Frozen', false);
+                ->assertSee('isEditMode: true', false)
+                ->assertSee('>Update<', false);
 
             // Re-POSTing store() with status=submitted on same department/date/shift is blocked
             $dupRes = $this->actingAs($admin)->post(route('reports.store'), [
@@ -3278,5 +3278,198 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $pdfResponse->assertOk();
         $this->assertStringStartsWith('application/pdf', (string) $pdfResponse->headers->get('Content-Type'));
         $this->assertStringStartsWith('%PDF', $pdfResponse->getContent());
+    }
+
+    public function test_editing_submitted_and_approved_reports_update_button_and_admin_approval_workflow(): void
+    {
+        $admin = User::create([
+            'name' => 'Hospital Admin',
+            'email' => 'upd-admin@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        $pharmUser = User::create([
+            'name' => 'Pharmacy Staff',
+            'email' => 'upd-pharm@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'staff',
+            'department' => 'pharmacy',
+            'is_active' => true,
+        ]);
+
+        $today = Carbon::today()->toDateString();
+
+        // 1. Create submitted report
+        $this->actingAs($pharmUser)->post(route('reports.store'), [
+            'department' => 'pharmacy',
+            'form_code' => 'ANL-PHM-01',
+            'report_date' => $today,
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 20, 'outside_rx_count' => 5, 'total_served_rx' => 25, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect();
+
+        $report = DailyReport::where('department', 'pharmacy')->whereDate('report_date', $today)->firstOrFail();
+
+        // 2. Edit view on submitted report enables active Update button and saves edits immediately
+        $this->actingAs($pharmUser)->get(route('reports.edit', $report))
+            ->assertOk()
+            ->assertSee('isEditMode: true', false)
+            ->assertSee('>Update<', false);
+
+        $this->actingAs($pharmUser)->put(route('reports.update', $report), [
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 30, 'outside_rx_count' => 5, 'total_served_rx' => 35, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect(route('reports.show', $report));
+
+        $report->refresh();
+        $this->assertEquals(30, (int) ($report->form_data['section_a']['inside_rx_count'] ?? 0));
+        $this->assertEquals('submitted', $report->status);
+
+        // 3. Admin approves report
+        $this->actingAs($admin)->post(route('reports.approve', $report))->assertRedirect();
+        $report->refresh();
+        $this->assertEquals('approved', $report->status);
+
+        // 4. Department staff can still open Edit on an approved report, seeing Approval warning;
+        // submitting an edit stores Pending Update and keeps OLD approved records unchanged
+        $this->actingAs($pharmUser)->get(route('reports.edit', $report))
+            ->assertOk()
+            ->assertSee('Submit Update (Approval)');
+
+        $this->actingAs($pharmUser)->put(route('reports.update', $report), [
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 99, 'outside_rx_count' => 5, 'total_served_rx' => 104, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect(route('reports.show', $report));
+
+        $report->refresh();
+        $this->assertTrue((bool) $report->has_pending_update);
+        $this->assertEquals(30, (int) ($report->form_data['section_a']['inside_rx_count'] ?? 0), 'Old approved record must remain unchanged until Admin approves.');
+
+        // Admin rejects -> keeps old approved records untouched
+        $this->actingAs($admin)->post(route('reports.reject-update', $report))->assertRedirect();
+        $report->refresh();
+        $this->assertFalse((bool) $report->has_pending_update);
+        $this->assertEquals(30, (int) ($report->form_data['section_a']['inside_rx_count'] ?? 0));
+
+        // Staff submits new pending update -> Admin sees diff on Show page and Approves Update -> live records updated
+        $this->actingAs($pharmUser)->put(route('reports.update', $report), [
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 77, 'outside_rx_count' => 5, 'total_served_rx' => 82, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect(route('reports.show', $report));
+
+        $this->actingAs($admin)->get(route('reports.show', $report))
+            ->assertOk()
+            ->assertSee('Pending Update Awaiting Admin Approval')
+            ->assertSee('Approve &amp; Apply Update', false);
+
+        $this->actingAs($admin)->post(route('reports.approve-update', $report))->assertRedirect();
+        $report->refresh();
+        $this->assertFalse((bool) $report->has_pending_update);
+        $this->assertEquals('approved', $report->status);
+        $this->assertEquals(77, (int) ($report->form_data['section_a']['inside_rx_count'] ?? 0));
+    }
+
+    public function test_lab_nil_items_and_ordered_supply_waiting_list_mark_supplied_with_lot_and_expiry_and_1m_chart_default(): void
+    {
+        $labUser = User::create([
+            'name' => 'Lab Staff Member',
+            'email' => 'nil-lab@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'staff',
+            'department' => 'laboratory',
+            'is_active' => true,
+        ]);
+
+        $today = Carbon::today()->toDateString();
+
+        // 1. Logging a NIL item in Lab Section D automatically creates a WAITING order on the supply list
+        $this->actingAs($labUser)
+            ->postJson(route('reports.autosave'), [
+                'department' => 'laboratory',
+                'report_date' => $today,
+                'shift' => '24-Hour Daily Summary',
+                'form_code' => 'ANL-LAB-04',
+                'lead_staff_name' => 'Lab Staff Member',
+                'form_data' => [
+                    'section_d_nil_items' => [
+                        'items' => [
+                            [
+                                'item_name' => 'Troponin I Rapid Kit',
+                                'bench' => 'Serology / Immunology',
+                                'reason' => 'Zero balance during shift',
+                                'expected_restock' => '2026-12-06',
+                            ],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk();
+
+        $order = LabInventorySupplyOrder::where('item_name', 'Troponin I Rapid Kit')->first();
+        $this->assertNotNull($order);
+        $this->assertEquals('waiting', $order->status);
+        $this->assertEquals('nil_report', $order->source);
+
+        // 2. Lab staff can see the NIL waiting item inside Checkup page AND inside the daily Lab form
+        $this->actingAs($labUser)
+            ->get(route('lab.inventory-checkup.index'))
+            ->assertOk()
+            ->assertSee('Troponin I Rapid Kit')
+            ->assertSee('WAITING');
+
+        $labReport = DailyReport::where('department', 'laboratory')->whereDate('report_date', $today)->firstOrFail();
+        $this->actingAs($labUser)
+            ->get(route('reports.edit', $labReport))
+            ->assertOk()
+            ->assertSee('NIL &amp; Ordered Supplies Status', false)
+            ->assertSee('Troponin I Rapid Kit');
+
+        // 3. Marking item as Received with Lot # and Expiry updates status to SUPPLIED & syncs live Inventory Checklist
+        $futureExpiry = Carbon::today()->addMonths(8)->toDateString();
+        $this->actingAs($labUser)
+            ->post(route('lab.inventory-checkup.supply-orders.receive', $order), [
+                'received_quantity' => 12,
+                'lot_number' => 'TROP-909',
+                'expiry_date' => $futureExpiry,
+                'supplied_by' => 'Lab Staff Member',
+            ])
+            ->assertRedirect();
+
+        $order->refresh();
+        $this->assertEquals('supplied', $order->status);
+        $this->assertEquals('TROP-909', $order->lot_number);
+        $this->assertEquals(12.0, (float) $order->received_quantity);
+
+        $invItem = LabInventoryItem::where('item_name', 'Troponin I Rapid Kit')->first();
+        $this->assertNotNull($invItem);
+        $this->assertEquals('TROP-909', $invItem->lot_number);
+        $this->assertEquals(12.0, (float) $invItem->current_quantity);
+
+        // 4. Lab dashboard diagnostic chart defaults to 1m (1 Month) instead of 1d
+        $dashRes = $this->actingAs($labUser)->get(route('dashboard'));
+        $dashRes->assertOk()
+            ->assertSee('"period":"1m"', false);
     }
 }

@@ -156,18 +156,14 @@ class ReportEditHistoryService
     }
 
     /**
-     * Record any changed field diffs directly inside form_data['_field_edit_history'] so edits persist reliably across all accounts.
+     * Compute formatted per-field diff between two form_data arrays.
      *
      * @param  array<string, mixed>  $oldFormData
      * @param  array<string, mixed>  $newFormData
-     * @return array<string, mixed>
+     * @return array<string, array{label: string, previous: string, current: string}>
      */
-    public function appendFieldHistorySnapshot(array $oldFormData, array $newFormData, string $editorName): array
+    public function computeDiffList(array $oldFormData, array $newFormData): array
     {
-        $existingHistory = is_array($oldFormData['_field_edit_history'] ?? null)
-            ? $oldFormData['_field_edit_history']
-            : [];
-
         $before = $this->flattenFormArray($oldFormData);
         $after = $this->flattenFormArray($newFormData);
         $allKeys = array_unique(array_merge(array_keys($before), array_keys($after)));
@@ -182,8 +178,34 @@ class ReportEditHistoryService
             }
 
             $changes[$dotKey] = [
+                'label' => $this->humanizeFieldKey($dotKey),
                 'previous' => $this->formatDisplayValue($oldRaw, $dotKey),
                 'current' => $this->formatDisplayValue($newRaw, $dotKey),
+            ];
+        }
+
+        return $changes;
+    }
+
+    /**
+     * Record any changed field diffs directly inside form_data['_field_edit_history'] so edits persist reliably across all accounts.
+     *
+     * @param  array<string, mixed>  $oldFormData
+     * @param  array<string, mixed>  $newFormData
+     * @return array<string, mixed>
+     */
+    public function appendFieldHistorySnapshot(array $oldFormData, array $newFormData, string $editorName): array
+    {
+        $existingHistory = is_array($oldFormData['_field_edit_history'] ?? null)
+            ? $oldFormData['_field_edit_history']
+            : [];
+
+        $diffList = $this->computeDiffList($oldFormData, $newFormData);
+        $changes = [];
+        foreach ($diffList as $dotKey => $item) {
+            $changes[$dotKey] = [
+                'previous' => $item['previous'],
+                'current' => $item['current'],
             ];
         }
 

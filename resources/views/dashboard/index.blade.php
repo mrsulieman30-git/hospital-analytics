@@ -1826,7 +1826,7 @@
                         <span x-text="ticker.change_percent || '0.0%'"></span>
                     </span>
                     <span class="text-xs text-slate-400 font-medium"
-                          x-text="(hoveredLabel ? hoveredLabel : (ticker.period_display || '1D')) + ' · Avg ' + Number(ticker.baseline_value || ticker.average_volume || 0).toLocaleString()"></span>
+                          x-text="(hoveredLabel ? hoveredLabel : (ticker.period_display || '1M')) + ' · Avg ' + Number(ticker.baseline_value || ticker.average_volume || 0).toLocaleString()"></span>
                 </div>
             </div>
 
@@ -2661,7 +2661,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.labDiagnosticTimelineComponent = function() {
         return {
-            period: initialLabTimeline.period || '1d',
+            period: initialLabTimeline.period || '1m',
             metric: initialLabTimeline.metric || 'total',
             selectedTests: (Array.isArray(initialLabTimeline.tests) && initialLabTimeline.tests.length > 0)
                 ? initialLabTimeline.tests
