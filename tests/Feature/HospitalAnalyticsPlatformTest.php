@@ -20,6 +20,7 @@ use App\Services\PdfGeneratorService;
 use App\Services\ReportEditHistoryService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class HospitalAnalyticsPlatformTest extends TestCase
@@ -3541,5 +3542,24 @@ class HospitalAnalyticsPlatformTest extends TestCase
 
         $this->assertSame($msUser->id, $superAdmin->resolvePublicActorId());
         $this->assertSame('Mohammad Sulieman Ibrahim', $superAdmin->resolvePublicActorName());
+
+        // 4. Zero-downtime self-heal: if pending-update columns are missing prior to migration, PUT update adds them safely
+        Schema::table('daily_reports', function ($table): void {
+            $table->dropIndex(['has_pending_update']);
+            $table->dropColumn(['has_pending_update', 'pending_update_data', 'pending_update_meta']);
+        });
+        $this->assertFalse(Schema::hasColumn('daily_reports', 'has_pending_update'));
+
+        $this->actingAs($msUser)->put(route('reports.update', $report), [
+            'shift' => 'Morning',
+            'status' => 'submitted',
+            'form_data' => [
+                'section_a' => ['inside_rx_count' => 18, 'outside_rx_count' => 2, 'total_served_rx' => 20, 'total_unserved_patients' => 0],
+                'section_b_doctors' => [],
+                'section_c_root_causes' => ['price' => 0, 'stockout' => 0, 'brand_unavailable' => 0, 'did_not_present' => 0, 'long_waiting' => 0, 'other' => 0],
+            ],
+        ])->assertRedirect(route('reports.show', $report));
+
+        $this->assertTrue(Schema::hasColumn('daily_reports', 'has_pending_update'));
     }
 }

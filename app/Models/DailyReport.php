@@ -6,9 +6,70 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
 
 class DailyReport extends Model
 {
+    /**
+     * Ensure pending-update approval columns exist on daily_reports before reading/writing on zero-downtime pulls.
+     */
+    public static function ensurePendingUpdateColumnsExist(): void
+    {
+        if (! Schema::hasTable('daily_reports')) {
+            return;
+        }
+
+        $missingPendingFlag = ! Schema::hasColumn('daily_reports', 'has_pending_update');
+        $missingPendingData = ! Schema::hasColumn('daily_reports', 'pending_update_data');
+        $missingPendingMeta = ! Schema::hasColumn('daily_reports', 'pending_update_meta');
+
+        if (! $missingPendingFlag && ! $missingPendingData && ! $missingPendingMeta) {
+            return;
+        }
+
+        Schema::table('daily_reports', function (Blueprint $table) use ($missingPendingFlag, $missingPendingData, $missingPendingMeta): void {
+            if ($missingPendingFlag) {
+                $table->boolean('has_pending_update')->default(false)->after('status')->index();
+            }
+            if ($missingPendingData) {
+                $table->json('pending_update_data')->nullable()->after('form_data');
+            }
+            if ($missingPendingMeta) {
+                $table->json('pending_update_meta')->nullable()->after('pending_update_data');
+            }
+        });
+    }
+
+    /**
+     * Ensure pending-update approval columns exist on daily_reports before reading/writing on zero-downtime pulls.
+     */
+    public static function ensurePendingUpdateColumnsExist(): void
+    {
+        if (! Schema::hasTable('daily_reports')) {
+            return;
+        }
+
+        $missingPendingFlag = ! Schema::hasColumn('daily_reports', 'has_pending_update');
+        $missingPendingData = ! Schema::hasColumn('daily_reports', 'pending_update_data');
+        $missingPendingMeta = ! Schema::hasColumn('daily_reports', 'pending_update_meta');
+
+        if (! $missingPendingFlag && ! $missingPendingData && ! $missingPendingMeta) {
+            return;
+        }
+
+        Schema::table('daily_reports', function (Blueprint $table) use ($missingPendingFlag, $missingPendingData, $missingPendingMeta): void {
+            if ($missingPendingFlag) {
+                $table->boolean('has_pending_update')->default(false)->after('status')->index();
+            }
+            if ($missingPendingData) {
+                $table->json('pending_update_data')->nullable()->after('form_data');
+            }
+            if ($missingPendingMeta) {
+                $table->json('pending_update_meta')->nullable()->after('pending_update_data');
+            }
+        });
+    }
     protected $fillable = [
         'department',
         'report_date',

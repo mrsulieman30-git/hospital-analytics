@@ -494,6 +494,8 @@ class DepartmentReportController extends Controller
      */
     public function update(Request $request, DailyReport $report): RedirectResponse
     {
+        DailyReport::ensurePendingUpdateColumnsExist();
+
         $user = Auth::user();
         if (! $user->canAccessDepartment($report->department)) {
             abort(403, 'Unauthorized department access.');
@@ -608,6 +610,8 @@ class DepartmentReportController extends Controller
      */
     public function show(DailyReport $report): View
     {
+        DailyReport::ensurePendingUpdateColumnsExist();
+
         $user = Auth::user();
         if (! $user->canAccessDepartment($report->department)) {
             abort(403, 'You do not have permission to view reports for another department.');
@@ -656,6 +660,8 @@ class DepartmentReportController extends Controller
      */
     public function approveUpdate(Request $request, DailyReport $report): RedirectResponse
     {
+        DailyReport::ensurePendingUpdateColumnsExist();
+
         $user = Auth::user();
         if (! ($user->isAdmin() || $user->isAnalyticsOfficer())) {
             abort(403, 'Only Administrators or Analytics Officers can approve pending report updates.');
@@ -705,6 +711,8 @@ class DepartmentReportController extends Controller
      */
     public function rejectUpdate(Request $request, DailyReport $report): RedirectResponse
     {
+        DailyReport::ensurePendingUpdateColumnsExist();
+
         $user = Auth::user();
         if (! ($user->isAdmin() || $user->isAnalyticsOfficer())) {
             abort(403, 'Only Administrators or Analytics Officers can reject pending report updates.');
