@@ -154,10 +154,12 @@ class DailyReport extends Model
     }
 
     /**
-     * Automatically determine the operational shift based on the department and hospital schedule:
+     * Automatically determine the operational shift based on department schedule:
      * - Emergency: Shift A (08:00 - 22:00), Shift B (22:00 - 08:00)
      * - Inpatient (IPD): Shift A (07:30 - 19:30), Shift B (19:30 - 07:30)
-     * - Pharmacy / Reception / Default: Morning (08:00 - 14:00), Afternoon (14:00 - 21:00), Night (21:00 - 08:00)
+     * - Laboratory: Shift A (07:30 - 12:00 | On-Call 12:00 - 15:00), Shift B (16:00 - 20:30), Night (20:30 - 07:30)
+     * - Reception: Morning (08:00 - 15:00), Afternoon (15:30 - 21:30), Night (21:30 - 07:30)
+     * - Pharmacy / Default: Morning (08:00 - 14:00), Afternoon (14:00 - 21:00), Night (21:00 - 08:00)
      */
     public static function determineCurrentShift(?CarbonInterface $time = null, ?string $department = null): string
     {
@@ -176,6 +178,28 @@ class DailyReport extends Model
                 : 'Shift B';
         }
 
+        if ($department === 'laboratory') {
+            if ($minutesOfDay >= (7 * 60 + 30) && $minutesOfDay < (15 * 60)) {
+                return 'Shift A';
+            }
+            if ($minutesOfDay >= (15 * 60) && $minutesOfDay < (20 * 60 + 30)) {
+                return 'Shift B';
+            }
+
+            return 'Night';
+        }
+
+        if ($department === 'reception') {
+            if ($minutesOfDay >= (7 * 60 + 30) && $minutesOfDay < (15 * 60 + 15)) {
+                return 'Morning';
+            }
+            if ($minutesOfDay >= (15 * 60 + 15) && $minutesOfDay < (21 * 60 + 30)) {
+                return 'Afternoon';
+            }
+
+            return 'Night';
+        }
+
         if ($hour >= 8 && $hour < 14) {
             return 'Morning';
         }
@@ -188,6 +212,68 @@ class DailyReport extends Model
     }
 
     /**
+     * Get canonical shift options map [value => label] for any department (always includes 24-Hour shift).
+     *
+     * @return array<string, string>
+     */
+    public static function getShiftOptionsForDepartment(string $department, ?DepartmentForm $departmentForm = null): array
+    {
+        $options = match ($department) {
+            'emergency' => [
+                'Shift A' => 'Shift A (8:00 AM - 10:00 PM)',
+                'Shift B' => 'Shift B (10:00 PM - 8:00 AM)',
+                '24-Hour Daily Summary' => '24-Hour Daily Summary (24 Hours)',
+            ],
+            'inpatient' => [
+                '24-Hour Daily Summary' => '24-Hour Daily Summary (7:30 AM - 7:30 AM)',
+                'Shift A' => 'Shift A (7:30 AM - 7:30 PM)',
+                'Shift B' => 'Shift B (7:30 PM - 7:30 AM)',
+            ],
+            'laboratory' => [
+                '24-Hour Daily Summary' => '24-Hour Daily Summary (24 Hours)',
+                'Shift A' => 'Shift A (7:30 AM - 12:00 PM | On-Call 12:00 PM - 3:00 PM)',
+                'Shift B' => 'Shift B (4:00 PM - 8:30 PM)',
+                'Night' => 'Night Shift (8:30 PM - 7:30 AM)',
+            ],
+            'reception' => [
+                'Morning' => 'Morning Shift (8:00 AM - 3:00 PM)',
+                'Afternoon' => 'Afternoon Shift (3:30 PM - 9:30 PM)',
+                'Night' => 'Night Shift (9:30 PM - 7:30 AM)',
+                '24-Hour Daily Summary' => '24-Hour Daily Summary (24 Hours)',
+            ],
+            default => [
+                'Morning' => 'Morning Shift (8:00 AM - 2:00 PM)',
+                'Afternoon' => 'Noon Shift (2:00 PM - 9:00 PM)',
+                'Night' => 'Night Shift (9:00 PM - 8:00 AM)',
+                '24-Hour Daily Summary' => '24-Hour Daily Summary (24 Hours)',
+            ],
+        };
+
+        foreach ($departmentForm?->allowed_shifts ?? [] as $configuredShift) {
+            if (is_string($configuredShift) && $configuredShift !== '' && $configuredShift !== 'Full Day' && ! array_key_exists($configuredShift, $options)) {
+                $options[$configuredShift] = self::getShiftLabel($configuredShift, $department);
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * Check whether a shift label represents a consolidated 24-hour daily report.
+     */
+    public static function isFullDayShift(string $shift): bool
+    {
+        $normalized = mb_strtolower(trim($shift));
+
+        return in_array($normalized, [
+            '24-hour daily summary',
+            'full day',
+            '24 hours',
+            '24-hour shift',
+        ], true);
+    }
+
+    /**
      * Get shift display label with operational hours.
      */
     public static function getShiftLabel(string $shift, ?string $department = null): string
@@ -196,6 +282,7 @@ class DailyReport extends Model
             return match ($shift) {
                 'Shift A' => 'Shift A (8:00 AM - 10:00 PM)',
                 'Shift B' => 'Shift B (10:00 PM - 8:00 AM)',
+                '24-Hour Daily Summary', 'Full Day' => '24-Hour Daily Summary (24 Hours)',
                 default => $shift,
             };
         }
@@ -204,15 +291,36 @@ class DailyReport extends Model
             return match ($shift) {
                 'Shift A' => 'Shift A (7:30 AM - 7:30 PM)',
                 'Shift B' => 'Shift B (7:30 PM - 7:30 AM)',
-                '24-Hour Daily Summary' => '24-Hour Daily Summary (7:30 AM - 7:30 AM)',
+                '24-Hour Daily Summary', 'Full Day' => '24-Hour Daily Summary (7:30 AM - 7:30 AM)',
+                default => $shift,
+            };
+        }
+
+        if ($department === 'laboratory') {
+            return match ($shift) {
+                'Shift A' => 'Shift A (7:30 AM - 12:00 PM | On-Call 12:00 PM - 3:00 PM)',
+                'Shift B' => 'Shift B (4:00 PM - 8:30 PM)',
+                'Night' => 'Night Shift (8:30 PM - 7:30 AM)',
+                '24-Hour Daily Summary', 'Full Day' => '24-Hour Daily Summary (24 Hours)',
+                default => $shift,
+            };
+        }
+
+        if ($department === 'reception') {
+            return match ($shift) {
+                'Morning' => 'Morning Shift (8:00 AM - 3:00 PM)',
+                'Afternoon', 'Noon' => 'Afternoon Shift (3:30 PM - 9:30 PM)',
+                'Night' => 'Night Shift (9:30 PM - 7:30 AM)',
+                '24-Hour Daily Summary', 'Full Day' => '24-Hour Daily Summary (24 Hours)',
                 default => $shift,
             };
         }
 
         return match ($shift) {
-            'Morning' => 'Morning Shift (08:00 - 14:00)',
-            'Afternoon', 'Noon' => 'Noon Shift (14:00 - 21:00)',
-            'Night' => 'Night Shift (21:00 - 08:00)',
+            'Morning' => 'Morning Shift (8:00 AM - 2:00 PM)',
+            'Afternoon', 'Noon' => 'Noon Shift (2:00 PM - 9:00 PM)',
+            'Night' => 'Night Shift (9:00 PM - 8:00 AM)',
+            '24-Hour Daily Summary', 'Full Day' => '24-Hour Daily Summary (24 Hours)',
             default => $shift,
         };
     }

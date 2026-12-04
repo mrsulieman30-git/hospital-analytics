@@ -17,6 +17,7 @@ use App\Services\LmsLabReportParserService;
 use App\Services\PdfGeneratorService;
 use App\Services\ReceptionCatalogService;
 use App\Services\ReportEditHistoryService;
+use App\Services\ShiftConsolidationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -128,16 +129,14 @@ class DepartmentReportController extends Controller
         $date = $request->query('date', Carbon::today()->toDateString());
 
         // Automatically determine shift based on department schedule:
-        // Emergency: Shift A (08:00-22:00) / Shift B (22:00-08:00)
-        // IPD: Shift A (07:30-19:30) / Shift B (19:30-07:30)
-        // Pharmacy & Reception: Morning (08:00-14:00) | Noon (14:00-21:00) | Night (21:00-08:00)
         $autoShift = DailyReport::determineCurrentShift(null, $slug);
+        $canonicalShifts = DailyReport::getShiftOptionsForDepartment($slug, $departmentForm);
         $defaultShift = $departmentForm->cadence === '24_hour_daily'
-            ? ($departmentForm->allowed_shifts[0] ?? '24-Hour Daily Summary')
+            ? (array_key_exists('24-Hour Daily Summary', $canonicalShifts) ? '24-Hour Daily Summary' : array_key_first($canonicalShifts))
             : $autoShift;
 
-        if (! empty($departmentForm->allowed_shifts) && ! in_array($defaultShift, $departmentForm->allowed_shifts)) {
-            $defaultShift = $departmentForm->allowed_shifts[0];
+        if (! array_key_exists($defaultShift, $canonicalShifts) && ! empty($canonicalShifts)) {
+            $defaultShift = (string) array_key_first($canonicalShifts);
         }
 
         $shift = $request->query('shift', $defaultShift);
@@ -162,6 +161,28 @@ class DepartmentReportController extends Controller
             return redirect()->route('reports.edit', $existing)->with('info', "Report for {$slug} ({$date} - {$existing->shift}) loaded in read-only history view.");
         }
 
+        $sameDateOtherShifts = DailyReport::where('department', $slug)
+            ->whereDate('report_date', $date)
+            ->orderBy('id')
+            ->get();
+
+        $prefillReport = null;
+        if (DailyReport::isFullDayShift($shift) && $request->boolean('merge_shifts') && $sameDateOtherShifts->isNotEmpty()) {
+            $partialShifts = $sameDateOtherShifts->reject(fn (DailyReport $r): bool => DailyReport::isFullDayShift((string) $r->shift))->values();
+            if ($partialShifts->isNotEmpty()) {
+                $mergedFormData = app(ShiftConsolidationService::class)->sumPartialForms($partialShifts, $slug);
+                $prefillReport = new DailyReport([
+                    'department' => $slug,
+                    'report_date' => $date,
+                    'shift' => $shift,
+                    'form_data' => $mergedFormData,
+                    'status' => 'draft',
+                ]);
+            }
+        }
+
+        \Illuminate\Support\Facades\View::share('sameDateOtherShifts', $sameDateOtherShifts);
+
         $hospital = HospitalSetting::current();
         $departmentStaff = User::where('department', $slug)
             ->where('is_active', true)
@@ -180,7 +201,7 @@ class DepartmentReportController extends Controller
 
         return view("reports.forms.{$slug}", [
             'mode' => 'create',
-            'report' => null,
+            'report' => $prefillReport,
             'departmentForm' => $departmentForm,
             'departmentStaff' => $departmentStaff,
             'date' => $date,
@@ -461,6 +482,12 @@ class DepartmentReportController extends Controller
             ->get();
 
         $dateStr = $report->report_date->toDateString();
+        $sameDateOtherShifts = DailyReport::where('department', $report->department)
+            ->whereDate('report_date', $dateStr)
+            ->where('id', '!=', $report->id)
+            ->orderBy('id')
+            ->get();
+        \Illuminate\Support\Facades\View::share('sameDateOtherShifts', $sameDateOtherShifts);
         $crossDeptAudit = in_array($report->department, ['reception', 'laboratory', 'inpatient', 'emergency'], true)
             ? $this->auditService->runAuditForDate($dateStr)
             : null;
@@ -822,6 +849,12 @@ class DepartmentReportController extends Controller
 
         // Filename format: YYYY-MM-DD_{department}_{user_name}_{form_code}.pdf
         $dateStr = $report->report_date->toDateString();
+        $sameDateOtherShifts = DailyReport::where('department', $report->department)
+            ->whereDate('report_date', $dateStr)
+            ->where('id', '!=', $report->id)
+            ->orderBy('id')
+            ->get();
+        \Illuminate\Support\Facades\View::share('sameDateOtherShifts', $sameDateOtherShifts);
         $deptStr = Str::slug($report->department, '_');
         $userSlug = Str::slug($user->name, '_');
         $filename = "{$dateStr}_{$deptStr}_{$userSlug}_{$report->form_code}.pdf";

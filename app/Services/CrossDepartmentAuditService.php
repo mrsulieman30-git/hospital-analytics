@@ -15,7 +15,7 @@ class CrossDepartmentAuditService
     {
         $normalizedDate = Carbon::parse($date)->toDateString();
         $allDayReports = DailyReport::whereDate('report_date', $normalizedDate)->orderBy('id')->get();
-        $reports = $allDayReports->keyBy('department');
+        $reports = app(ShiftConsolidationService::class)->consolidateDayByDepartment($allDayReports);
 
         $check1 = $this->checkInpatientCensusBalance($reports->get('inpatient'));
         $check2 = $this->checkErToIpdReconciliation($reports->get('emergency'), $reports->get('inpatient'));
@@ -88,9 +88,7 @@ class CrossDepartmentAuditService
     private function reconcileReceptionAcrossDepartments(Collection $reports, ?Collection $allDayReports = null, ?string $normalizedDate = null): array
     {
         $recReport = $reports->get('reception');
-        $receptionReports = $allDayReports
-            ? $allDayReports->where('department', 'reception')->values()
-            : ($recReport ? collect([$recReport]) : collect());
+        $receptionReports = $recReport ? collect([$recReport]) : collect();
         $hasReceptionReport = $receptionReports->isNotEmpty();
         $labReport = $reports->get('laboratory');
         $ipdReport = $reports->get('inpatient');
@@ -100,10 +98,10 @@ class CrossDepartmentAuditService
 
         $prevDate = $normalizedDate ? Carbon::parse($normalizedDate)->subDay()->toDateString() : null;
         $yesterdayIpdReport = $prevDate
-            ? DailyReport::where('department', 'inpatient')
-                ->whereDate('report_date', $prevDate)
-                ->orderByDesc('id')
-                ->first()
+            ? app(ShiftConsolidationService::class)->consolidateDayGroup(
+                DailyReport::where('department', 'inpatient')->whereDate('report_date', $prevDate)->get(),
+                'inpatient'
+            )
             : null;
         $hasYesterdayIpdReport = $yesterdayIpdReport !== null;
         $yesterdayIpdClosingF = (int) ($yesterdayIpdReport?->form_data['section_a_census']['current_admissions_f'] ?? 0);

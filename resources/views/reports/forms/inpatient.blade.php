@@ -6,11 +6,7 @@
     $isStealth = auth()->check() && auth()->user()->isStealthSuperAdmin();
     $displayLeadStaff = $report->lead_staff_name ?? (auth()->check() ? auth()->user()->resolvePublicActorName('Mohammad Sulieman') : 'Clinical Lead');
     $enableModeB = $departmentForm?->isGuidedModeEnabled() ?? false;
-    $ipdShiftOptions = [
-        '24-Hour Daily Summary' => '24-Hour Daily Summary (7:30 AM - 7:30 AM)',
-        'Shift A' => 'Shift A (7:30 AM - 7:30 PM)',
-        'Shift B' => 'Shift B (7:30 PM - 7:30 AM)',
-    ];
+    $ipdShiftOptions = \App\Models\DailyReport::getShiftOptionsForDepartment('inpatient', $departmentForm ?? null);
     if (! empty($shift) && ! array_key_exists($shift, $ipdShiftOptions)) {
         $ipdShiftOptions[$shift] = \App\Models\DailyReport::getShiftLabel($shift, 'inpatient');
     }

@@ -166,7 +166,7 @@
             {{-- Compact Shift Selector --}}
             @if(!empty($shiftOptions))
                 <select x-model="shift" @change="typeof changeShift === 'function' ? changeShift($event.target.value) : performAutosave()"
-                        class="hc-input hc-select text-xs font-medium py-1 px-2.5 w-auto max-w-[240px]"
+                        class="hc-input hc-select text-xs font-medium py-1 px-2.5 w-auto max-w-[330px]"
                         title="{{ isset($autoShift) ? 'Auto shift: ' . $autoShift : 'Select reporting shift' }}">
                     @foreach($shiftOptions as $optVal => $optLabel)
                         <option value="{{ $optVal }}">{{ $optLabel }}</option>
@@ -190,6 +190,36 @@
             {{ $metrics ?? '' }}
         </div>
     </div>
+
+    {{-- Smart Multi-Shift Consolidation Notice (When other shifts already exist on this date) --}}
+    @php
+        $otherShiftsForDate = \Illuminate\Support\Facades\View::shared('sameDateOtherShifts', collect());
+    @endphp
+    @if($otherShiftsForDate->isNotEmpty())
+        <div class="pt-2 border-t border-[var(--hc-border)]/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5 text-[var(--hc-text-muted)]">
+                <span class="inline-flex items-center gap-1 font-bold text-indigo-600 dark:text-indigo-400">
+                    <i data-lucide="git-merge" class="w-3.5 h-3.5"></i>
+                    <span>Shifts Logged Today:</span>
+                </span>
+                @foreach($otherShiftsForDate as $sRep)
+                    <a href="{{ route('reports.edit', $sRep) }}"
+                       class="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-400/30 font-semibold hover:underline">
+                        {{ $sRep->shift }} ({{ ucfirst($sRep->status) }})
+                    </a>
+                @endforeach
+                <span class="hidden sm:inline opacity-80">&mdash; Individual shifts sum automatically; 24-Hour reports merge without double counting.</span>
+            </div>
+
+            @if(($mode ?? 'create') === 'create')
+                <a x-show="shift === '24-Hour Daily Summary'" x-cloak
+                   :href="'{{ route('reports.create') }}?department={{ $departmentSlug }}&date=' + reportDate + '&shift=' + encodeURIComponent('24-Hour Daily Summary') + '&merge_shifts=1'"
+                   class="px-2.5 py-0.5 rounded-md bg-indigo-600 text-white font-bold text-[10px] hover:opacity-90 shrink-0">
+                    Merge Shifts into 24h Form
+                </a>
+            @endif
+        </div>
+    @endif
 
     {{-- Optional Sub-Navigation (e.g., Laboratory Tabs) --}}
     @isset($tabs)

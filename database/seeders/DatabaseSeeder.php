@@ -78,7 +78,7 @@ class DatabaseSeeder extends Seeder
                 'name_so' => 'Qaybta Daawada & Farmashiyaha',
                 'form_code' => 'ANL-PHM-01',
                 'cadence' => 'shift_based',
-                'allowed_shifts' => ['Morning', 'Afternoon', 'Night', 'Full Day'],
+                'allowed_shifts' => ['Morning', 'Afternoon', 'Night', '24-Hour Daily Summary'],
                 'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'doctors' => ReceptionCatalogService::DEFAULT_DOCTORS,
@@ -96,7 +96,7 @@ class DatabaseSeeder extends Seeder
                 'name_so' => 'Qaybta Shaybaarka Guud',
                 'form_code' => 'ANL-LAB-04',
                 'cadence' => '24_hour_daily',
-                'allowed_shifts' => ['24-Hour Daily Summary'],
+                'allowed_shifts' => ['24-Hour Daily Summary', 'Shift A', 'Shift B', 'Night'],
                 'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'analyzers' => LabInventoryCatalogService::DEFAULT_ANALYZERS,
@@ -243,7 +243,7 @@ class DatabaseSeeder extends Seeder
                 'name_so' => 'Qaybta Qaabilaadda & Bukaansocodka',
                 'form_code' => 'ANL-REC-05',
                 'cadence' => 'shift_based',
-                'allowed_shifts' => ['Morning', 'Afternoon', 'Night', 'Full Day'],
+                'allowed_shifts' => ['Morning', 'Afternoon', 'Night', '24-Hour Daily Summary'],
                 'field_settings' => ['enable_mode_b' => false],
                 'dropdown_options' => [
                     'doctors' => ReceptionCatalogService::DEFAULT_DOCTORS,

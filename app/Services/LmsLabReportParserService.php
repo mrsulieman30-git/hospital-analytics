@@ -583,11 +583,16 @@ class LmsLabReportParserService
             default => [$now->copy()->subDays(6)->startOfDay(), $now->copy()->endOfDay(), 'daily'], // 'week'
         };
 
-        // Query existing DailyReport records for laboratory within range
-        $reports = DailyReport::where('department', 'laboratory')
-            ->whereBetween('report_date', [$startDate->copy()->startOfDay()->toDateTimeString(), $endDate->copy()->endOfDay()->toDateTimeString()])
+        // Query existing DailyReport records for laboratory within range & consolidate shifts per date
+        $rawLabReports = DailyReport::where('department', 'laboratory')
+            ->whereDate('report_date', '>=', $startDate->toDateString())
+            ->whereDate('report_date', '<=', $endDate->toDateString())
             ->orderBy('report_date')
-            ->get()
+            ->orderBy('id')
+            ->get();
+
+        $reports = app(ShiftConsolidationService::class)
+            ->consolidateCollection($rawLabReports)
             ->keyBy(fn ($r) => Carbon::parse($r->report_date)->toDateString());
 
         // Support 'ALL' token or empty (auto-select all catalog tests for cumulative view)
@@ -774,7 +779,7 @@ class LmsLabReportParserService
 
             for ($i = 0; $i < $n; $i++) {
                 $monthStr = $periodMonths[$i]->format('Y-m');
-                $monthReports = $reports->filter(fn ($r) => str_starts_with($r->report_date, $monthStr));
+                $monthReports = $reports->filter(fn ($r) => Carbon::parse($r->report_date)->format('Y-m') === $monthStr);
 
                 $monthTotal = 0;
                 $testCounts = array_fill_keys(array_map('strtoupper', $selectedTests), 0);

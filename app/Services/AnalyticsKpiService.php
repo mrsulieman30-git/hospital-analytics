@@ -13,9 +13,11 @@ class AnalyticsKpiService
      */
     public function getMetricsForPeriod(string $startDate, string $endDate): array
     {
-        $reports = DailyReport::whereDate('report_date', '>=', Carbon::parse($startDate)->toDateString())
+        $rawReports = DailyReport::whereDate('report_date', '>=', Carbon::parse($startDate)->toDateString())
             ->whereDate('report_date', '<=', Carbon::parse($endDate)->toDateString())
             ->get();
+
+        $reports = app(ShiftConsolidationService::class)->consolidateCollection($rawReports);
 
         $pharmacyReports = $reports->where('department', 'pharmacy');
         $erReports = $reports->where('department', 'emergency');
@@ -766,11 +768,15 @@ class AnalyticsKpiService
         $labTestsData = [];
         $consultationsData = [];
 
+        $consolidator = app(ShiftConsolidationService::class);
+
         foreach ($dateList as $idx => $d) {
             $label = Carbon::parse($d)->format('M d');
             $dates[] = $label;
 
-            $reports = DailyReport::where('report_date', $d)->get()->keyBy('department');
+            $reports = $consolidator->consolidateDayByDepartment(
+                DailyReport::whereDate('report_date', $d)->get()
+            );
 
             // Footfall & Consultations (Reception)
             $rec = $reports->get('reception');

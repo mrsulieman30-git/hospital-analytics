@@ -6,11 +6,7 @@
     $isStealth = auth()->check() && auth()->user()->isStealthSuperAdmin();
     $displayLeadStaff = $report->lead_staff_name ?? (auth()->check() ? auth()->user()->resolvePublicActorName('Mohammad Sulieman') : 'Clinical Lead');
     $enableModeB = $departmentForm?->isGuidedModeEnabled() ?? false;
-    $erShiftOptions = [
-        'Shift A' => 'Shift A (8:00 AM - 10:00 PM)',
-        'Shift B' => 'Shift B (10:00 PM - 8:00 AM)',
-        '24-Hour Daily Summary' => '24-Hour Daily Summary',
-    ];
+    $erShiftOptions = \App\Models\DailyReport::getShiftOptionsForDepartment('emergency', $departmentForm ?? null);
     if (! empty($shift) && ! array_key_exists($shift, $erShiftOptions)) {
         $erShiftOptions[$shift] = \App\Models\DailyReport::getShiftLabel($shift, 'emergency');
     }

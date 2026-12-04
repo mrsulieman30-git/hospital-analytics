@@ -95,11 +95,10 @@
         ? $recLabOutsideCount
         : $savedWalkinPts;
 
-    $labAllowedShifts = $departmentForm?->allowed_shifts ?? ['24-Hour Daily Summary'];
-    if (! in_array($shift, $labAllowedShifts, true)) {
-        $labAllowedShifts[] = $shift;
+    $labShiftOptions = \App\Models\DailyReport::getShiftOptionsForDepartment('laboratory', $departmentForm ?? null);
+    if (! in_array($shift, array_keys($labShiftOptions), true)) {
+        $labShiftOptions[$shift] = \App\Models\DailyReport::getShiftLabel($shift, 'laboratory');
     }
-    $labShiftOptions = array_combine($labAllowedShifts, $labAllowedShifts);
     $enableModeB = $departmentForm?->isGuidedModeEnabled() ?? false;
 @endphp
 

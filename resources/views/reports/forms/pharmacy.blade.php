@@ -6,12 +6,7 @@
     $isStealth = auth()->check() && auth()->user()->isStealthSuperAdmin();
     $displayLeadStaff = $report->lead_staff_name ?? (auth()->check() ? auth()->user()->resolvePublicActorName('Mohammad Sulieman') : 'Clinical Lead');
     $enableModeB = $departmentForm?->isGuidedModeEnabled() ?? false;
-    $phmShiftOptions = [
-        'Morning' => 'Morning Shift (08:00 - 14:00)',
-        'Afternoon' => 'Noon Shift (14:00 - 21:00)',
-        'Night' => 'Night Shift (21:00 - 08:00)',
-        'Full Day' => 'Full Day / 24-Hour Consolidated',
-    ];
+    $phmShiftOptions = \App\Models\DailyReport::getShiftOptionsForDepartment('pharmacy', $departmentForm ?? null);
     if (! empty($shift) && ! array_key_exists($shift, $phmShiftOptions)) {
         $phmShiftOptions[$shift] = $shift;
     }

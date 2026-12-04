@@ -3562,4 +3562,150 @@ class HospitalAnalyticsPlatformTest extends TestCase
 
         $this->assertTrue(Schema::hasColumn('daily_reports', 'has_pending_update'));
     }
+
+    public function test_all_departments_24h_shift_schedules_auto_sum_and_smart_merge_preventing_double_counting(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $today = Carbon::today()->toDateString();
+
+        // Clean slate for target date
+        DailyReport::whereDate('report_date', $today)->delete();
+
+        // 1. Verify exact shift options & timings in every department form
+        $this->actingAs($admin)->get(route('reports.create', ['department' => 'laboratory', 'date' => $today]))
+            ->assertOk()
+            ->assertSee('Shift A (7:30 AM - 12:00 PM | On-Call 12:00 PM - 3:00 PM)')
+            ->assertSee('Shift B (4:00 PM - 8:30 PM)')
+            ->assertSee('Night Shift (8:30 PM - 7:30 AM)')
+            ->assertSee('24-Hour Daily Summary (24 Hours)');
+
+        $this->actingAs($admin)->get(route('reports.create', ['department' => 'reception', 'date' => $today]))
+            ->assertOk()
+            ->assertSee('Morning Shift (8:00 AM - 3:00 PM)')
+            ->assertSee('Afternoon Shift (3:30 PM - 9:30 PM)')
+            ->assertSee('Night Shift (9:30 PM - 7:30 AM)')
+            ->assertSee('24-Hour Daily Summary (24 Hours)');
+
+        $this->actingAs($admin)->get(route('reports.create', ['department' => 'pharmacy', 'date' => $today]))
+            ->assertOk()
+            ->assertSee('24-Hour Daily Summary (24 Hours)');
+
+        $this->actingAs($admin)->get(route('reports.create', ['department' => 'emergency', 'date' => $today]))
+            ->assertOk()
+            ->assertSee('Shift A (8:00 AM - 10:00 PM)')
+            ->assertSee('Shift B (10:00 PM - 8:00 AM)')
+            ->assertSee('24-Hour Daily Summary (24 Hours)');
+
+        $this->actingAs($admin)->get(route('reports.create', ['department' => 'inpatient', 'date' => $today]))
+            ->assertOk()
+            ->assertSee('Shift A (7:30 AM - 7:30 PM)')
+            ->assertSee('Shift B (7:30 PM - 7:30 AM)')
+            ->assertSee('24-Hour Daily Summary (7:30 AM - 7:30 AM)');
+
+        // 2. Log multiple individual shifts ONLY (no 24-Hour report) across all 5 departments -> auto SUM
+        DailyReport::create([
+            'department' => 'pharmacy', 'report_date' => $today, 'shift' => 'Morning',
+            'form_code' => 'ANL-PHM-01', 'lead_staff_name' => 'Pharm 1', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['inside_rx_count' => 12, 'outside_rx_count' => 3, 'total_served_rx' => 15, 'total_unserved_patients' => 0]],
+        ]);
+        DailyReport::create([
+            'department' => 'pharmacy', 'report_date' => $today, 'shift' => 'Afternoon',
+            'form_code' => 'ANL-PHM-01', 'lead_staff_name' => 'Pharm 2', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['inside_rx_count' => 8, 'outside_rx_count' => 2, 'total_served_rx' => 10, 'total_unserved_patients' => 0]],
+        ]);
+
+        DailyReport::create([
+            'department' => 'emergency', 'report_date' => $today, 'shift' => 'Shift A',
+            'form_code' => 'ANL-ERD-02', 'lead_staff_name' => 'ER 1', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['acute_cases' => 6, 'opd_in_er' => 0, 'follow_up' => 0, 'total_er_cases' => 6, 'disposition_admitted_ipd' => 1]],
+        ]);
+        DailyReport::create([
+            'department' => 'emergency', 'report_date' => $today, 'shift' => 'Shift B',
+            'form_code' => 'ANL-ERD-02', 'lead_staff_name' => 'ER 2', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['acute_cases' => 4, 'opd_in_er' => 0, 'follow_up' => 0, 'total_er_cases' => 4, 'disposition_admitted_ipd' => 1]],
+        ]);
+
+        DailyReport::create([
+            'department' => 'laboratory', 'report_date' => $today, 'shift' => 'Shift A',
+            'form_code' => 'ANL-LAB-04', 'lead_staff_name' => 'Lab 1', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a_volume' => ['opd_patients' => 4, 'opd_tests' => 10, 'total_patients' => 4, 'total_tests' => 10]],
+        ]);
+        DailyReport::create([
+            'department' => 'laboratory', 'report_date' => $today, 'shift' => 'Shift B',
+            'form_code' => 'ANL-LAB-04', 'lead_staff_name' => 'Lab 2', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a_volume' => ['er_patients' => 3, 'er_tests' => 15, 'total_patients' => 3, 'total_tests' => 15]],
+        ]);
+
+        DailyReport::create([
+            'department' => 'inpatient', 'report_date' => $today, 'shift' => 'Shift A',
+            'form_code' => 'ANL-IPD-03', 'lead_staff_name' => 'IPD 1', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a_census' => ['active_beds' => 60, 'previous_admissions_a' => 20, 'newly_admitted_b' => 3, 'newly_admitted_from_er' => 1, 'total_discharged_c' => 1, 'referred_out_d' => 0, 'deaths_today_e' => 0, 'current_admissions_f' => 22]],
+        ]);
+        DailyReport::create([
+            'department' => 'inpatient', 'report_date' => $today, 'shift' => 'Shift B',
+            'form_code' => 'ANL-IPD-03', 'lead_staff_name' => 'IPD 2', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a_census' => ['active_beds' => 60, 'previous_admissions_a' => 22, 'newly_admitted_b' => 2, 'newly_admitted_from_er' => 1, 'total_discharged_c' => 0, 'referred_out_d' => 0, 'deaths_today_e' => 0, 'current_admissions_f' => 24]],
+        ]);
+
+        DailyReport::create([
+            'department' => 'reception', 'report_date' => $today, 'shift' => 'Morning',
+            'form_code' => 'ANL-REC-05', 'lead_staff_name' => 'Rec 1', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['new_opd_registrations' => 10, 'outside_walkins' => 4, 'total_footfall' => 14, 'outside_breakdown' => [['category' => 'Lab', 'count' => 4]]]],
+        ]);
+        DailyReport::create([
+            'department' => 'reception', 'report_date' => $today, 'shift' => 'Night',
+            'form_code' => 'ANL-REC-05', 'lead_staff_name' => 'Rec 2', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['new_opd_registrations' => 5, 'outside_walkins' => 2, 'total_footfall' => 7, 'outside_breakdown' => [['category' => 'Lab', 'count' => 2]]]],
+        ]);
+
+        $kpiService = app(AnalyticsKpiService::class);
+        $metrics = $kpiService->getMetricsForPeriod($today, $today);
+
+        $this->assertSame(25, (int) $metrics['pharmacy']['total_served_rx']);
+        $this->assertSame(10, (int) $metrics['emergency']['total_er_cases']);
+        $this->assertSame(2, (int) $metrics['emergency']['admitted_to_ipd']);
+        $this->assertSame(25, (int) $metrics['laboratory']['total_tests']);
+        $this->assertSame(7, (int) $metrics['laboratory']['total_patients']);
+        $this->assertEquals(40.0, (float) $metrics['inpatient']['bed_occupancy_rate'], 'Closing census across shifts should be 24/60 (40.0%), never doubled.');
+        $this->assertSame(21, (int) $metrics['reception']['total_footfall']);
+
+        // Cross-dept ER -> IPD audit balances across summed Shift A + Shift B (1 + 1 == 1 + 1)
+        $audit = app(CrossDepartmentAuditService::class)->runAuditForDate($today);
+        $this->assertSame('passed', $audit['checks']['check_2_er_ipd_reconciliation']['status']);
+
+        // 3. Smart merge prefill works when opening 24-Hour Daily Summary on a day with existing shifts
+        $this->actingAs($admin)
+            ->get(route('reports.create', ['department' => 'pharmacy', 'date' => $today, 'shift' => '24-Hour Daily Summary', 'merge_shifts' => 1]))
+            ->assertOk()
+            ->assertSee('Shifts Logged Today:')
+            ->assertSee('Merge Shifts into 24h Form');
+
+        // 4. Adding a 24-Hour Daily Summary report alongside existing partial shifts merges instead of doubling!
+        DailyReport::create([
+            'department' => 'pharmacy', 'report_date' => $today, 'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-PHM-01', 'lead_staff_name' => 'Pharm Lead', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['inside_rx_count' => 22, 'outside_rx_count' => 8, 'total_served_rx' => 30, 'total_unserved_patients' => 0]],
+        ]);
+        DailyReport::create([
+            'department' => 'emergency', 'report_date' => $today, 'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-ERD-02', 'lead_staff_name' => 'ER Lead', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['acute_cases' => 14, 'opd_in_er' => 0, 'follow_up' => 0, 'total_er_cases' => 14, 'disposition_admitted_ipd' => 3]],
+        ]);
+        DailyReport::create([
+            'department' => 'laboratory', 'report_date' => $today, 'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-LAB-04', 'lead_staff_name' => 'Lab Lead', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a_volume' => ['opd_patients' => 9, 'opd_tests' => 25, 'er_patients' => 4, 'er_tests' => 18, 'total_patients' => 13, 'total_tests' => 43]],
+        ]);
+        DailyReport::create([
+            'department' => 'reception', 'report_date' => $today, 'shift' => '24-Hour Daily Summary',
+            'form_code' => 'ANL-REC-05', 'lead_staff_name' => 'Rec Lead', 'status' => 'submitted', 'submitted_at' => now(),
+            'form_data' => ['section_a' => ['new_opd_registrations' => 18, 'outside_walkins' => 7, 'total_footfall' => 25, 'outside_breakdown' => [['category' => 'Lab', 'count' => 7]]]],
+        ]);
+
+        $mergedMetrics = $kpiService->getMetricsForPeriod($today, $today);
+        $this->assertSame(30, (int) $mergedMetrics['pharmacy']['total_served_rx'], 'Must NOT double count Morning+Afternoon+24h.');
+        $this->assertSame(14, (int) $mergedMetrics['emergency']['total_er_cases'], 'Must NOT double count Shift A+B+24h.');
+        $this->assertSame(43, (int) $mergedMetrics['laboratory']['total_tests'], 'Must NOT double count Lab shifts+24h.');
+        $this->assertSame(25, (int) $mergedMetrics['reception']['total_footfall'], 'Must NOT double count Reception shifts+24h.');
+    }
 }
