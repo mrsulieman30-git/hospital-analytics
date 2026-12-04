@@ -781,6 +781,10 @@
         </div>
     @endif
 
+    @if($userDepartmentSlug === 'laboratory')
+        @include('dashboard.partials.lab-inventory-widget')
+    @endif
+
     <!-- 4. Department 7-Day Performance Trend Chart & Operational Quick Hub -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
         
@@ -1374,6 +1378,8 @@
         </button>
     </div>
     @endif
+
+    @include('dashboard.partials.lab-inventory-widget')
 
     <!-- 3. Governance & Station Compliance Grid (Audit Summary + 5 Stations Side-by-Side) -->
     <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">

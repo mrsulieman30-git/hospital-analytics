@@ -9,6 +9,7 @@ use App\Models\HospitalSetting;
 use App\Services\AnalyticsKpiService;
 use App\Services\CrossDepartmentAuditService;
 use App\Services\CutoffComplianceService;
+use App\Services\LabInventoryCheckupService;
 use App\Services\LmsLabReportParserService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,8 @@ class DashboardController extends Controller
         protected AnalyticsKpiService $kpiService,
         protected CrossDepartmentAuditService $auditService,
         protected LmsLabReportParserService $lmsParser,
-        protected CutoffComplianceService $cutoffService
+        protected CutoffComplianceService $cutoffService,
+        protected LabInventoryCheckupService $inventoryCheckupService
     ) {}
 
     public function index(Request $request): View
@@ -109,6 +111,9 @@ class DashboardController extends Controller
             ? $this->auditService->getConflictsForDepartment($targetAuditDate, $userDepartmentSlug)
             : ($auditResult['conflicts'] ?? []);
         $cutoffStatus = $isRestricted ? null : $this->cutoffService->evaluateForDate($targetAuditDate);
+        $labInventoryCheckupSummary = (! $isRestricted || $userDepartmentSlug === 'laboratory')
+            ? $this->inventoryCheckupService->getDashboardSummary($today)
+            : null;
 
         return view('dashboard.index', compact(
             'hospital',
@@ -134,7 +139,8 @@ class DashboardController extends Controller
             'recentDepartmentReports',
             'labTestTimeline',
             'labCatalog',
-            'labTypesMeta'
+            'labTypesMeta',
+            'labInventoryCheckupSummary'
         ));
     }
 

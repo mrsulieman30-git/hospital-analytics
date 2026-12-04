@@ -6,6 +6,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentReportController;
 use App\Http\Controllers\FormBuilderController;
 use App\Http\Controllers\HospitalSettingsController;
+use App\Http\Controllers\LabInventoryCheckupController;
 use App\Http\Controllers\LabQcController;
 use App\Http\Controllers\LabSearchController;
 use App\Http\Controllers\SopPortalController;
@@ -69,6 +70,17 @@ Route::middleware('auth')->group(function () {
     Route::prefix('laboratory/search')->name('lab.search.')->group(function () {
         Route::get('/', [LabSearchController::class, 'index'])->name('index');
         Route::get('/query', [LabSearchController::class, 'query'])->name('query');
+    });
+
+    // Weekly Laboratory Inventory Checkup & Stock/Expiry Control
+    Route::prefix('laboratory/inventory-checkup')->name('lab.inventory-checkup.')->group(function () {
+        Route::get('/', [LabInventoryCheckupController::class, 'index'])->name('index');
+        Route::post('/items', [LabInventoryCheckupController::class, 'storeItem'])->name('items.store');
+        Route::delete('/items/{item}', [LabInventoryCheckupController::class, 'destroyItem'])->name('items.destroy');
+        Route::post('/', [LabInventoryCheckupController::class, 'store'])->name('store');
+        Route::get('/{checkup}', [LabInventoryCheckupController::class, 'show'])->name('show');
+        Route::get('/{checkup}/print', [LabInventoryCheckupController::class, 'print'])->name('print');
+        Route::get('/{checkup}/download', [LabInventoryCheckupController::class, 'download'])->name('download');
     });
 
     // Governance: Audit Trail Explorer

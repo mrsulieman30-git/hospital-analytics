@@ -293,6 +293,17 @@ export const laboratoryPhrases = {
     'Resolved & Online': 'La Xalliyay oo Shaqaynaya',
     'Intermittent / Monitoring': 'Marba si / Dabagal',
     'Pending Calibration / Service': 'Sugaya Cabir / Dayactir',
+    'Laboratory Weekly Inventory Checkup & Expiry Control': 'Hubinta Toddobaadlaha ee Bakhaarka Shaybaarka & Dhicitaanka',
+    'Add Checklist Item': 'Ku Dar Alaab Liiska Hubinta',
+    'Submit Weekly Checkup Report': 'Gudbi Warbixinta Hubinta Toddobaadlaha',
+    'Weekly Inventory Checkup Reports': 'Warbixinaha Hubinta Bakhaarka ee Toddobaadlaha',
+    'Check All Verified': 'Calaamadee Dhammaan La Xaqiijiyay',
+    'Clear Checks': 'Nadiifi Calaamadaynta',
+    'Save to Inventory Checklist': 'Ku Keydi Liiska Hubinta Bakhaarka',
+    'Synced from Section G': 'Laga soo raray Qaybta G',
+    'Stock OK': 'Bakhaarku Waa Wacan Yahay',
+    'Resupply Order (<=20%)': 'Dalab Soo Celin ah (<=20%)',
+    'Near 20% — Order Soon': 'U Dhow 20% — Dalbo Dhowaan',
 };
 
 export const laboratoryPatterns = [

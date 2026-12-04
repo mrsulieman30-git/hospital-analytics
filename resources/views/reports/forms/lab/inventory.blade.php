@@ -19,6 +19,13 @@
                 <span class="text-xs font-mono font-bold px-2.5 py-1 rounded-full bg-[var(--hc-surface-alt)] border border-[var(--hc-border)] text-[var(--hc-text)]"
                       x-text="receivedSupplies.length + ' item' + (receivedSupplies.length === 1 ? '' : 's')"></span>
 
+                <a href="{{ route('lab.inventory-checkup.index') }}"
+                   class="btn btn-primary btn-xs"
+                   title="Open Weekly Inventory Checkup & Expiry/Restock Alerts">
+                    <i data-lucide="clipboard-check" class="w-3.5 h-3.5"></i>
+                    <span x-text="$store.app.t('weekly_inventory_checkup', 'Weekly Checkup & Alerts')">Weekly Checkup &amp; Alerts</span>
+                </a>
+
                 @if(auth()->check() && auth()->user()->isAdmin())
                     <a href="{{ route('settings.forms.edit', 'laboratory') }}"
                        class="btn btn-secondary btn-xs"

@@ -12,6 +12,7 @@ use App\Services\AuditLoggerService;
 use App\Services\CrossDepartmentAuditService;
 use App\Services\CutoffComplianceService;
 use App\Services\LabInventoryCatalogService;
+use App\Services\LabInventoryCheckupService;
 use App\Services\LmsLabReportParserService;
 use App\Services\PdfGeneratorService;
 use App\Services\ReceptionCatalogService;
@@ -1357,6 +1358,8 @@ class DepartmentReportController extends Controller
                 : $suppliers;
             $this->mergeDepartmentDropdownOptions('laboratory', 'suppliers', $supValues);
         }
+
+        app(LabInventoryCheckupService::class)->syncFromReceivedSupplies($received, Auth::id());
     }
 
     /**

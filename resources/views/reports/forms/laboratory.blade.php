@@ -1640,6 +1640,8 @@ function laboratoryReportForm() {
             <span>&middot;</span>
             <a href="{{ route('lab.qc.index') }}" class="font-semibold text-purple-600 dark:text-purple-400 hover:underline">QC Portal</a>
             <span>&middot;</span>
+            <a href="{{ route('lab.inventory-checkup.index') }}" class="font-semibold text-amber-600 dark:text-amber-400 hover:underline" x-text="$store.app.t('weekly_inventory_checkup', 'Inventory Checkup')">Inventory Checkup</a>
+            <span>&middot;</span>
             <a href="{{ route('lab.search.index') }}" class="font-semibold text-[var(--color-primary)] hover:underline">Search</a>
         </x-slot:metrics>
 

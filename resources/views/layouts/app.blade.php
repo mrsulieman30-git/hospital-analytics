@@ -155,6 +155,11 @@
                             <i data-lucide="file-spreadsheet" class="w-4 h-4" style="color: var(--hc-info);"></i>
                             <span>Master QC Report</span>
                         </a>
+                        <a href="{{ route('lab.inventory-checkup.index') }}"
+                           class="dropdown-item" @click="open = false">
+                            <i data-lucide="clipboard-check" class="w-4 h-4" style="color: var(--hc-warning);"></i>
+                            <span x-text="$store.app.t('weekly_inventory_checkup', 'Weekly Inventory Checkup')">Weekly Inventory Checkup</span>
+                        </a>
                         <a href="{{ route('lab.search.index') }}"
                            class="dropdown-item" @click="open = false">
                             <i data-lucide="search" class="w-4 h-4" style="color: var(--color-primary);"></i>
@@ -412,6 +417,9 @@
             @if($canSeeAllDepartments || ($user && $user->department === 'laboratory'))
                 <a href="{{ route('reports.create', ['department' => 'laboratory']) }}" class="dropdown-item">
                     <i data-lucide="flask-conical" class="w-4 h-4" style="color: var(--hc-purple);"></i> Laboratory
+                </a>
+                <a href="{{ route('lab.inventory-checkup.index') }}" class="dropdown-item">
+                    <i data-lucide="clipboard-check" class="w-4 h-4" style="color: var(--hc-warning);"></i> <span x-text="$store.app.t('weekly_inventory_checkup', 'Weekly Inventory Checkup')">Weekly Inventory Checkup</span>
                 </a>
             @endif
             @if($canSeeAllDepartments || ($user && $user->department === 'emergency'))

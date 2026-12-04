@@ -186,6 +186,17 @@ export const corePhrases = {
     'Department Entry Modes (Mode B: Guided Form)': 'Hababka Gelinta Xogta Qaybaha (Habka B)',
     'Mode A Only (Paper-Replica)': 'Habka A Kaliya (Warqadda Rasmiga ah)',
     'Mode A + Mode B (Guided Enabled)': 'Habka A + Habka B (La Furay)',
+    'Weekly Inventory Checkup': 'Hubinta Toddobaadlaha ee Bakhaarka',
+    'Weekly Checkup & Alerts': 'Hubinta Toddobaadlaha & Digniinaha',
+    'Inventory Checkup': 'Hubinta Bakhaarka',
+    'Lab Weekly Inventory Checkup & Expiry Control': 'Hubinta Toddobaadlaha ee Bakhaarka Shaybaarka & Dhicitaanka',
+    'Open Inventory Checkup': 'Fur Hubinta Bakhaarka',
+    'Latest Weekly Report': 'Warbixintii Ugu Dambeysay',
+    'Tracked Checklist Items': 'Alaabta Liiska Hubinta Ku Jirta',
+    'Expired Reagents': 'Kiimikooyinka Dhacay',
+    'Expiring < 2 Months': 'Dhacaya < 2 Bilood Gudahood',
+    'Restock Orders (<= 20%)': 'Dalabka Buuxinta Bakhaarka (<= 20%)',
+    'Weekly Checkup Due': 'Hubinta Toddobaadlaha Waa La Gaaray',
 };
 
 export const corePatterns = [

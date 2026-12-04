@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\DailyReport;
 use App\Models\DepartmentForm;
 use App\Models\HospitalSetting;
+use App\Models\LabInventoryCheckup;
+use App\Models\LabInventoryItem;
 use App\Models\QcReport;
 use App\Models\QcRun;
 use App\Models\User;
@@ -15,6 +17,7 @@ use App\Services\LabInventoryCatalogService;
 use App\Services\LmsLabReportParserService;
 use App\Services\PdfGeneratorService;
 use App\Services\ReportEditHistoryService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -3088,5 +3091,192 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertSee('Awaiting Second Centrifuge Spin')
             ->assertSee('Spin at 4000 RPM for 10 min and re-separate serum')
             ->assertSee('E-42 Rotor Speed Sensor Fault');
+    }
+
+    public function test_weekly_lab_inventory_checkup_sync_expiry_restock_alerts_and_dashboards(): void
+    {
+        $admin = User::create([
+            'name' => 'Hospital Admin',
+            'email' => 'inv-admin@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        $labUser = User::create([
+            'name' => 'Lab Lead Tech',
+            'email' => 'inv-lab@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'staff',
+            'department' => 'laboratory',
+            'is_active' => true,
+        ]);
+
+        $pharmacyUser = User::create([
+            'name' => 'Pharmacy User',
+            'email' => 'inv-pharm@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'staff',
+            'department' => 'pharmacy',
+            'is_active' => true,
+        ]);
+
+        $expiringSoonDate = Carbon::today()->addDays(25)->toDateString();
+        $expiredDate = Carbon::today()->subDays(5)->toDateString();
+        $healthyDate = Carbon::today()->addMonths(6)->toDateString();
+
+        // 1. Adding supply in Lab Section G automatically adds it to the Weekly Inventory Checklist
+        $this->actingAs($labUser)
+            ->postJson(route('reports.autosave'), [
+                'department' => 'laboratory',
+                'report_date' => Carbon::today()->toDateString(),
+                'shift' => '24-Hour Daily Summary',
+                'form_code' => 'ANL-LAB-04',
+                'lead_staff_name' => 'Lab Lead Tech',
+                'form_data' => [
+                    'section_g_inventory_supplies' => [
+                        'received_items' => [
+                            [
+                                'item_name' => 'Mindray BC-5000 Diluent',
+                                'category' => 'Hematology Reagents',
+                                'brand' => 'Mindray',
+                                'unit' => 'Container',
+                                'lot_number' => 'DIL-101',
+                                'expiry_date' => $expiringSoonDate,
+                                'qty_received' => 10,
+                            ],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk();
+
+        $diluentItem = LabInventoryItem::where('item_name', 'Mindray BC-5000 Diluent')->first();
+        $this->assertNotNull($diluentItem);
+        $this->assertEquals('section_g', $diluentItem->source);
+        $this->assertEquals(10.0, (float) $diluentItem->baseline_quantity);
+
+        // 2. Add direct checklist items for low-stock (<=20%) and expired detection
+        $this->actingAs($labUser)
+            ->post(route('lab.inventory-checkup.items.store'), [
+                'item_name' => 'Glucose Enzymatic Kit',
+                'category' => 'Clinical Chemistry Reagents',
+                'brand' => 'Human',
+                'unit' => 'Kit',
+                'lot_number' => 'GLU-202',
+                'expiry_date' => $healthyDate,
+                'baseline_quantity' => 10,
+                'current_quantity' => 2, // 20.0% -> triggers resupply/order alert
+            ])
+            ->assertRedirect(route('lab.inventory-checkup.index'));
+
+        $this->actingAs($labUser)
+            ->post(route('lab.inventory-checkup.items.store'), [
+                'item_name' => 'Expired Calibrator Vial',
+                'category' => 'Controls & Calibrators',
+                'unit' => 'Vial',
+                'lot_number' => 'CAL-000',
+                'expiry_date' => $expiredDate,
+                'baseline_quantity' => 5,
+                'current_quantity' => 4, // 80.0% stock, but expired
+            ])
+            ->assertRedirect(route('lab.inventory-checkup.index'));
+
+        // 3. Unauthorized department users are blocked (403)
+        $this->actingAs($pharmacyUser)
+            ->get(route('lab.inventory-checkup.index'))
+            ->assertForbidden();
+
+        // 4. Both Lab Dashboard and Admin Dashboard surface live inventory & alert metrics
+        $this->actingAs($labUser)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Lab Weekly Inventory Checkup')
+            ->assertSee('Mindray BC-5000 Diluent')
+            ->assertSee('Glucose Enzymatic Kit')
+            ->assertSee('Expired Calibrator Vial');
+
+        $this->actingAs($admin)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Lab Weekly Inventory Checkup')
+            ->assertSee('Glucose Enzymatic Kit')
+            ->assertSee('Expired Calibrator Vial');
+
+        // 5. Submit Weekly Checkup Report verifying all items and adjusting diluent down to 15%
+        $glucoseItem = LabInventoryItem::where('item_name', 'Glucose Enzymatic Kit')->firstOrFail();
+        $expiredItem = LabInventoryItem::where('item_name', 'Expired Calibrator Vial')->firstOrFail();
+
+        $storeResp = $this->actingAs($labUser)
+            ->post(route('lab.inventory-checkup.store'), [
+                'checkup_date' => Carbon::today()->toDateString(),
+                'week_label' => 'Week Test Routine Check',
+                'lead_staff_name' => 'Lab Lead Tech',
+                'notes' => 'Quarantined expired vial and raised PO for low stock.',
+                'entries' => [
+                    [
+                        'inventory_item_id' => $diluentItem->id,
+                        'item_name' => $diluentItem->item_name,
+                        'unit' => 'Container',
+                        'lot_number' => 'DIL-101',
+                        'expiry_date' => $expiringSoonDate,
+                        'baseline_quantity' => 10,
+                        'current_quantity' => 1.5, // 15% -> low_restock + <2 months expiry
+                        'is_verified' => '1',
+                        'remarks' => 'Order diluent replacement',
+                    ],
+                    [
+                        'inventory_item_id' => $glucoseItem->id,
+                        'item_name' => $glucoseItem->item_name,
+                        'unit' => 'Kit',
+                        'lot_number' => 'GLU-202',
+                        'expiry_date' => $healthyDate,
+                        'baseline_quantity' => 10,
+                        'current_quantity' => 2, // 20% -> low_restock
+                        'is_verified' => '1',
+                        'remarks' => 'Resupply PO needed',
+                    ],
+                    [
+                        'inventory_item_id' => $expiredItem->id,
+                        'item_name' => $expiredItem->item_name,
+                        'unit' => 'Vial',
+                        'lot_number' => 'CAL-000',
+                        'expiry_date' => $expiredDate,
+                        'baseline_quantity' => 5,
+                        'current_quantity' => 4,
+                        'is_verified' => '1',
+                        'remarks' => 'Removed expired batch',
+                    ],
+                ],
+            ]);
+
+        $checkup = LabInventoryCheckup::first();
+        $this->assertNotNull($checkup);
+        $storeResp->assertRedirect(route('lab.inventory-checkup.show', $checkup));
+
+        $this->assertEquals(3, $checkup->total_items_checked);
+        $this->assertEquals(3, $checkup->verified_items_count);
+        $this->assertEquals(1, $checkup->expired_count);
+        $this->assertEquals(1, $checkup->expiring_soon_count);
+        $this->assertEquals(2, $checkup->low_stock_count);
+
+        // 6. Weekly Checkup detail, A4 print, and vector PDF download all work
+        $this->actingAs($admin)
+            ->get(route('lab.inventory-checkup.show', $checkup))
+            ->assertOk()
+            ->assertSee($checkup->report_code)
+            ->assertSee('Week Test Routine Check');
+
+        $this->actingAs($labUser)
+            ->get(route('lab.inventory-checkup.print', $checkup))
+            ->assertOk()
+            ->assertSee('ANL-INV-W');
+
+        $pdfResponse = $this->actingAs($labUser)
+            ->get(route('lab.inventory-checkup.download', $checkup));
+
+        $pdfResponse->assertOk();
+        $this->assertStringStartsWith('application/pdf', (string) $pdfResponse->headers->get('Content-Type'));
+        $this->assertStringStartsWith('%PDF', $pdfResponse->getContent());
     }
 }
