@@ -494,7 +494,7 @@ class DepartmentReportController extends Controller
      */
     public function update(Request $request, DailyReport $report): RedirectResponse
     {
-        DailyReport::ensurePendingUpdateColumnsExist();
+        $hasPendingCols = DailyReport::ensurePendingUpdateColumnsExist();
 
         $user = Auth::user();
         if (! $user->canAccessDepartment($report->department)) {
@@ -571,10 +571,13 @@ class DepartmentReportController extends Controller
             'submitted_at' => $isSubmitting ? now() : $report->submitted_at,
             'form_data' => $updatedFormData,
             'summary_metrics' => $this->extractSummaryMetrics($report->department, $updatedFormData),
-            'has_pending_update' => false,
-            'pending_update_data' => null,
-            'pending_update_meta' => null,
         ];
+
+        if ($hasPendingCols) {
+            $updatePayload['has_pending_update'] = false;
+            $updatePayload['pending_update_data'] = null;
+            $updatePayload['pending_update_meta'] = null;
+        }
 
         if ($report->status === 'approved') {
             $auditorId = $user->resolvePublicActorId();
