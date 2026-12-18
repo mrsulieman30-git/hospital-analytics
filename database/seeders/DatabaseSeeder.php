@@ -13,6 +13,7 @@ use App\Services\LabInventoryCatalogService;
 use App\Services\ReceptionCatalogService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
@@ -42,33 +43,40 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
-        // 2. Users & RBAC (Strictly 2 Accounts: Muse Admin & Super Admin)
-        $hospitalAdmin = User::updateOrCreate(
-            ['email' => 'muse@kaafihospitals.org'],
+        // 2. Users & RBAC (2 accounts: Hospital Admin & Super Admin)
+        // Credentials are never stored in the repository. Set SEED_ADMIN_PASSWORD and
+        // SEED_SUPERADMIN_PASSWORD in .env. If an account already exists and no env value
+        // is supplied, its current password is left untouched. If it does not exist yet
+        // and no env value is supplied, a random password is generated (use "Forgot
+        // password" / `php artisan tinker` to set a known one).
+        $hospitalAdmin = $this->seedAccount(
+            'muse@kaafihospitals.org',
             [
                 'name' => 'Muse (Hospital Administrator)',
-                'password' => Hash::make('11111111'),
                 'role' => 'admin',
                 'department' => null,
                 'is_stealth' => false,
                 'is_active' => true,
-            ]
+            ],
+            env('SEED_ADMIN_PASSWORD')
         );
 
-        $superAdmin = User::updateOrCreate(
-            ['email' => 'superadmin@kaafi.org'],
+        $superAdmin = $this->seedAccount(
+            'superadmin@kaafi.org',
             [
                 'name' => 'Super Administrator',
-                'password' => Hash::make('0905243072'),
                 'role' => 'admin',
                 'department' => null,
                 'is_stealth' => true,
                 'is_active' => true,
-            ]
+            ],
+            env('SEED_SUPERADMIN_PASSWORD')
         );
 
-        // Remove any other legacy or demo users
-        User::whereNotIn('email', ['muse@kaafihospitals.org', 'superadmin@kaafi.org'])->delete();
+        // Destructive cleanup of other users is opt-in only (never on production by default).
+        if (filter_var(env('SEED_PRUNE_USERS', false), FILTER_VALIDATE_BOOLEAN)) {
+            User::whereNotIn('email', ['muse@kaafihospitals.org', 'superadmin@kaafi.org'])->delete();
+        }
 
         // 3. Department Forms Configuration
         $departments = [
@@ -279,5 +287,23 @@ class DatabaseSeeder extends Seeder
         DailyReport::truncate();
         AuditLog::truncate();
         ExecutiveInsight::truncate();
+    }
+
+    /**
+     * Create or update a seeded account without hard-coding secrets.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function seedAccount(string $email, array $attributes, ?string $plainPassword): User
+    {
+        $existing = User::where('email', $email)->first();
+
+        if ($plainPassword !== null && $plainPassword !== '') {
+            $attributes['password'] = Hash::make($plainPassword);
+        } elseif (! $existing) {
+            $attributes['password'] = Hash::make(Str::random(40));
+        }
+
+        return User::updateOrCreate(['email' => $email], $attributes);
     }
 }

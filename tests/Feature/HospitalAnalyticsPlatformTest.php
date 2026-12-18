@@ -40,14 +40,45 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $response->assertSee('Kaafi Hospitals');
     }
 
-    public function test_quick_switch_authenticates_admin_user(): void
+    public function test_quick_switch_rejects_guests(): void
     {
         $response = $this->post('/quick-switch', [
+            'email' => 'superadmin@kaafi.org',
+        ]);
+
+        $response->assertRedirect('/login');
+        $this->assertGuest();
+    }
+
+    public function test_quick_switch_rejects_non_super_admin_users(): void
+    {
+        $admin = User::where('email', 'muse@kaafihospitals.org')->first();
+
+        $this->actingAs($admin)
+            ->post('/quick-switch', ['email' => 'superadmin@kaafi.org'])
+            ->assertForbidden();
+
+        $this->assertSame($admin->id, auth()->id());
+    }
+
+    public function test_quick_switch_allows_authenticated_super_admin(): void
+    {
+        $superAdmin = User::where('email', 'superadmin@kaafi.org')->first();
+
+        $response = $this->actingAs($superAdmin)->post('/quick-switch', [
             'email' => 'muse@kaafihospitals.org',
         ]);
 
         $response->assertRedirect('/dashboard');
-        $this->assertAuthenticated();
+        $this->assertSame('muse@kaafihospitals.org', auth()->user()->email);
+    }
+
+    public function test_seeder_does_not_use_hard_coded_passwords(): void
+    {
+        $source = file_get_contents(database_path('seeders/DatabaseSeeder.php'));
+
+        $this->assertStringNotContainsString("Hash::make('", $source);
+        $this->assertStringNotContainsString('Hash::make("', $source);
     }
 
     public function test_dashboard_loads_with_kpis_and_audit_engine(): void

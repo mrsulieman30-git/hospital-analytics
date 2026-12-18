@@ -40,12 +40,17 @@ class AuthController extends Controller
     }
 
     /**
-     * 1-Click Fast Switch for testing different roles quickly.
+     * Account switcher. Only an already authenticated super admin may use it;
+     * guests and every other role are rejected.
      */
     public function quickSwitch(Request $request): RedirectResponse
     {
-        $email = $request->input('email');
-        $user = User::where('email', $email)->first();
+        $actor = $request->user();
+
+        abort_unless($actor && $actor->isStealthSuperAdmin(), 403);
+
+        $email = $request->validate(['email' => ['required', 'email']])['email'];
+        $user = User::where('email', $email)->where('is_active', true)->first();
 
         if ($user) {
             Auth::login($user);
