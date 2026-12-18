@@ -27,6 +27,13 @@ class AuthController extends Controller
             'password' => ['required'],
         ]);
 
+        $account = User::where('email', $credentials['email'])->first();
+        if ($account && ! $account->is_active) {
+            return back()->withErrors([
+                'email' => 'This account is inactive. Contact your administrator.',
+            ])->onlyInput('email');
+        }
+
         if (Auth::attempt($credentials, $request->boolean('remember'))) {
             $request->session()->regenerate();
             AuditLoggerService::log('LOGIN', 'User logged in', 'User', Auth::id());
@@ -41,9 +48,12 @@ class AuthController extends Controller
 
     /**
      * 1-Click Fast Switch for testing different roles quickly.
+     * Passwordless. Available only in local development and the test suite.
      */
     public function quickSwitch(Request $request): RedirectResponse
     {
+        abort_unless(app()->environment(['local', 'testing']), 404);
+
         $email = $request->input('email');
         $user = User::where('email', $email)->first();
 
