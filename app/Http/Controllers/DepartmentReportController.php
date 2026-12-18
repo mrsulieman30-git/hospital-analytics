@@ -19,6 +19,7 @@ use App\Services\ReceptionCatalogService;
 use App\Services\ReportEditHistoryService;
 use App\Services\ShiftConsolidationService;
 use Carbon\Carbon;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -153,6 +154,16 @@ class DepartmentReportController extends Controller
         if (! $existing && ! $request->filled('shift') && $date < Carbon::today()->toDateString()) {
             $existing = DailyReport::where('department', $slug)
                 ->whereDate('report_date', $date)
+                ->latest('id')
+                ->first();
+        }
+
+        // The default shift follows the clock, so reopening the form later in the day would otherwise start a second,
+        // blank report. Resume the unfinished draft for that date instead of creating a duplicate.
+        if (! $existing && ! $request->filled('shift')) {
+            $existing = DailyReport::where('department', $slug)
+                ->whereDate('report_date', $date)
+                ->whereIn('status', ['draft', 'returned'])
                 ->latest('id')
                 ->first();
         }
@@ -315,7 +326,9 @@ class DepartmentReportController extends Controller
             );
         }
 
-        $this->syncDepartmentDropdownOptions($validated['department'], $validated['form_data'], $report);
+        if ($isSubmitting) {
+            $this->syncDepartmentDropdownOptions($validated['department'], $validated['form_data'], $report);
+        }
 
         $conflicts = $this->auditService->getConflictsForDepartment($validated['report_date'], $validated['department']);
         $redirect = redirect()->route('reports.show', $report)
@@ -328,7 +341,15 @@ class DepartmentReportController extends Controller
     }
 
     /**
-     * Always-on background server autosave & "Save Draft (stay on form)" handler.
+     * Background server autosave & "Save Draft (stay on form)" handler.
+     *
+     * Rules (see docs/autosave.md):
+     *  - Autosave only writes `form_data` (and the lead name) of a draft/returned report. It has NO side effects:
+     *    dropdown catalogs, inventory items and supply orders are synced only on submit/approve.
+     *  - A new draft is created only when the client reports real user changes (`has_user_changes`), so just
+     *    opening a form, or touching the date/shift/search controls, never creates a report.
+     *  - A request that carries a `report_id` always updates that report. It can never fork a copy under another shift.
+     *  - Optimistic locking through `base_version` stops two tabs/users from silently overwriting each other.
      */
     public function autosaveDraft(Request $request): JsonResponse
     {
@@ -341,6 +362,8 @@ class DepartmentReportController extends Controller
             'lead_staff_name' => ['nullable', 'string', 'max:255'],
             'form_data' => ['required', 'array'],
             'allow_submitted_overwrite' => ['nullable', 'boolean'],
+            'has_user_changes' => ['nullable', 'boolean'],
+            'base_version' => ['nullable', 'integer'],
         ]);
 
         $user = Auth::user();
@@ -352,80 +375,71 @@ class DepartmentReportController extends Controller
             $validated['shift'] = 'Afternoon';
         }
 
+        $departmentForm = DepartmentForm::forSlug($validated['department']);
+        if (! $departmentForm) {
+            return response()->json(['ok' => false, 'reason' => 'unknown_department', 'message' => 'Department not found.'], 422);
+        }
+        $legacyShiftInUse = DailyReport::where('department', $validated['department'])
+            ->whereDate('report_date', Carbon::parse($validated['report_date'])->toDateString())
+            ->where('shift', $validated['shift'])
+            ->exists();
+        if (! $legacyShiftInUse && ! $this->isAllowedShift($validated['department'], $departmentForm, $validated['shift'])) {
+            return response()->json(['ok' => false, 'reason' => 'invalid_shift', 'message' => 'Unknown shift for this department.'], 422);
+        }
+
         $dateFormatted = Carbon::parse($validated['report_date'])->toDateString();
 
         $report = ! empty($validated['report_id'])
             ? DailyReport::find((int) $validated['report_id'])
             : null;
 
-        if ($report && ($report->department !== $validated['department'] || $report->report_date->toDateString() !== $dateFormatted || $report->shift !== $validated['shift'])) {
-            $report = null;
-        }
-
-        if (! $report) {
+        if ($report) {
+            // A report_id is authoritative. It must belong to the same department and date.
+            if ($report->department !== $validated['department'] || $report->report_date->toDateString() !== $dateFormatted) {
+                return response()->json(['ok' => false, 'reason' => 'report_mismatch', 'message' => 'This form no longer matches the saved report. Reload the page.'], 409);
+            }
+        } else {
             $report = DailyReport::where('department', $validated['department'])
                 ->whereDate('report_date', $dateFormatted)
                 ->where('shift', $validated['shift'])
                 ->first();
         }
 
-        $isStealth = $user->isStealthSuperAdmin();
-        $authorId = $user->resolvePublicActorId();
         $actorName = $user->resolvePublicActorName('Mohammad Sulieman');
+        $authorId = $user->resolvePublicActorId();
         $defaultLeadName = ! empty($validated['lead_staff_name'])
             ? $validated['lead_staff_name']
             : $actorName;
 
-        if ($report) {
-            if ($report->status === 'approved') {
-                return response()->json(['ok' => false, 'reason' => 'approved_locked', 'message' => 'Approved reports require clicking Update to submit changes for Admin approval.'], 423);
+        if (! $report) {
+            // Never create a report just because a form was opened or a control was touched.
+            if (! $request->boolean('has_user_changes')) {
+                return response()->json(['ok' => true, 'skipped' => 'no_changes', 'report_id' => null]);
             }
 
-            if ($report->status === 'submitted' && ! $request->boolean('allow_submitted_overwrite')) {
-                return response()->json(['ok' => false, 'reason' => 'submitted_locked', 'message' => 'Submitted report requires unlocking before editing.'], 423);
+            try {
+                $report = DailyReport::create([
+                    'department' => $validated['department'],
+                    'report_date' => $dateFormatted,
+                    'shift' => $validated['shift'],
+                    'form_code' => $validated['form_code'],
+                    'lead_staff_name' => $defaultLeadName,
+                    'status' => 'draft',
+                    'created_by' => $authorId,
+                    'submitted_by' => null,
+                    'submitted_at' => null,
+                    'form_data' => $validated['form_data'],
+                    'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $validated['form_data']),
+                ]);
+            } catch (UniqueConstraintViolationException) {
+                // Two parallel autosaves raced to create the same report: continue with the winner.
+                $report = DailyReport::where('department', $validated['department'])
+                    ->whereDate('report_date', $dateFormatted)
+                    ->where('shift', $validated['shift'])
+                    ->firstOrFail();
+
+                return $this->respondAutosaved($report);
             }
-
-            $oldData = is_array($report->form_data) ? $report->form_data : [];
-            $incomingData = $validated['form_data'];
-
-            // Guard Laboratory quality control list from accidental empty submission during initialization race
-            if ($validated['department'] === 'laboratory'
-                && empty($incomingData['section_f_quality_control']['calibrations'])
-                && ! empty($oldData['section_f_quality_control']['calibrations'])
-            ) {
-                $incomingData['section_f_quality_control'] = $oldData['section_f_quality_control'];
-            }
-
-            if ($report->status === 'draft') {
-                if (! empty($oldData['_field_edit_history'])) {
-                    $incomingData['_field_edit_history'] = $oldData['_field_edit_history'];
-                }
-                $updatedFormData = $incomingData;
-            } else {
-                $editorLabel = $actorName;
-                $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $incomingData, $editorLabel);
-            }
-
-            $report->update([
-                'form_code' => $validated['form_code'],
-                'lead_staff_name' => $report->lead_staff_name ?: $defaultLeadName,
-                'form_data' => $updatedFormData,
-                'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $updatedFormData),
-            ]);
-        } else {
-            $report = DailyReport::create([
-                'department' => $validated['department'],
-                'report_date' => $dateFormatted,
-                'shift' => $validated['shift'],
-                'form_code' => $validated['form_code'],
-                'lead_staff_name' => $defaultLeadName,
-                'status' => 'draft',
-                'created_by' => $authorId,
-                'submitted_by' => null,
-                'submitted_at' => null,
-                'form_data' => $validated['form_data'],
-                'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $validated['form_data']),
-            ]);
 
             AuditLoggerService::log(
                 'CREATE',
@@ -435,19 +449,100 @@ class DepartmentReportController extends Controller
                 $validated['department'],
                 ['autosave' => true]
             );
+
+            return $this->respondAutosaved($report);
         }
 
-        $this->syncDepartmentDropdownOptions($validated['department'], $report->form_data ?? $validated['form_data'], $report);
+        if ($report->status === 'approved') {
+            return response()->json(['ok' => false, 'reason' => 'approved_locked', 'message' => 'Approved reports require clicking Update to submit changes for Admin approval.'], 423);
+        }
+
+        if ($report->status === 'submitted' && ! $request->boolean('allow_submitted_overwrite')) {
+            return response()->json(['ok' => false, 'reason' => 'submitted_locked', 'message' => 'Submitted report requires unlocking before editing.'], 423);
+        }
+
+        // Optimistic locking: refuse to overwrite changes made from another tab/user.
+        if (isset($validated['base_version']) && (int) $validated['base_version'] !== (int) $report->updated_at?->getTimestamp()) {
+            return response()->json([
+                'ok' => false,
+                'reason' => 'stale_version',
+                'message' => 'This report was changed in another window or by another user. Reload the page to continue.',
+            ], 409);
+        }
+
+        // Shift is changed on the SAME report (never copied). Refuse if another report already owns that shift.
+        $shiftChanged = $report->shift !== $validated['shift'];
+        if ($shiftChanged) {
+            $taken = DailyReport::where('department', $validated['department'])
+                ->whereDate('report_date', $dateFormatted)
+                ->where('shift', $validated['shift'])
+                ->where('id', '!=', $report->id)
+                ->exists();
+            if ($taken) {
+                return response()->json([
+                    'ok' => false,
+                    'reason' => 'shift_conflict',
+                    'message' => "A report for {$validated['shift']} already exists on this date.",
+                ], 409);
+            }
+        }
+
+        $oldData = is_array($report->form_data) ? $report->form_data : [];
+        $incomingData = $validated['form_data'];
+
+        // Guard Laboratory quality control list from accidental empty submission during initialization race
+        if ($validated['department'] === 'laboratory'
+            && empty($incomingData['section_f_quality_control']['calibrations'])
+            && ! empty($oldData['section_f_quality_control']['calibrations'])
+        ) {
+            $incomingData['section_f_quality_control'] = $oldData['section_f_quality_control'];
+        }
+
+        if ($report->status === 'draft') {
+            if (! empty($oldData['_field_edit_history'])) {
+                $incomingData['_field_edit_history'] = $oldData['_field_edit_history'];
+            }
+            $updatedFormData = $incomingData;
+        } else {
+            $updatedFormData = $this->editHistoryService->appendFieldHistorySnapshot($oldData, $incomingData, $actorName);
+        }
+
+        $report->update([
+            'shift' => $validated['shift'],
+            'form_code' => $validated['form_code'],
+            'lead_staff_name' => $report->lead_staff_name ?: $defaultLeadName,
+            'form_data' => $updatedFormData,
+            'summary_metrics' => $this->extractSummaryMetrics($validated['department'], $updatedFormData),
+        ]);
+
+        return $this->respondAutosaved($report);
+    }
+
+    private function respondAutosaved(DailyReport $report): JsonResponse
+    {
+        $report->refresh();
 
         return response()->json([
             'ok' => true,
             'report_id' => $report->id,
             'status' => $report->status,
+            'shift' => $report->shift,
+            'version' => (int) $report->updated_at?->getTimestamp(),
             'update_url' => route('reports.update', $report),
             'edit_url' => route('reports.edit', $report),
             'show_url' => route('reports.show', $report),
             'saved_at' => now()->format('H:i'),
         ]);
+    }
+
+    /**
+     * Whether $shift is one of the canonical shift labels for the department.
+     */
+    private function isAllowedShift(string $department, DepartmentForm $departmentForm, string $shift): bool
+    {
+        $allowed = array_keys(DailyReport::getShiftOptionsForDepartment($department, $departmentForm));
+
+        return empty($allowed) || in_array($shift, $allowed, true);
     }
 
     private function syncDepartmentDropdownOptions(string $department, array $formData, ?DailyReport $report = null): void
@@ -623,7 +718,10 @@ class DepartmentReportController extends Controller
             ['before' => $oldData, 'after' => $validated['form_data']]
         );
 
-        $this->syncDepartmentDropdownOptions($report->department, $validated['form_data'], $report);
+        // Catalogs / inventory / supply orders are synced only for reports that are actually submitted or approved.
+        if (in_array($targetStatus, ['submitted', 'approved'], true)) {
+            $this->syncDepartmentDropdownOptions($report->department, $validated['form_data'], $report);
+        }
 
         $conflicts = $this->auditService->getConflictsForDepartment($report->report_date->toDateString(), $report->department);
         $redirect = redirect()->route('reports.show', $report)

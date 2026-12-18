@@ -42,10 +42,9 @@ class CutoffComplianceService
         }
 
         $departments = DepartmentForm::where('is_active', true)->orderBy('sort_order')->get();
-        $submissions = DailyReport::whereDate('report_date', $targetDate)
-            ->orderByDesc('id')
-            ->get()
-            ->keyBy('department');
+        $submissions = DailyReport::representativeByDepartment(
+            DailyReport::whereDate('report_date', $targetDate)->get()
+        );
 
         $missingDepartments = [];
         $draftDepartments = [];

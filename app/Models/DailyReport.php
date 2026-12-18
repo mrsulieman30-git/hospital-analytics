@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
 
 class DailyReport extends Model
@@ -116,6 +117,33 @@ class DailyReport extends Model
     public function scopeForDepartment(Builder $query, string $department): Builder
     {
         return $query->where('department', $department);
+    }
+
+    /**
+     * Reports that count towards analytics, KPIs and cross-department audits.
+     * Drafts and returned reports are work in progress and must never be summed or compared.
+     */
+    public function scopeCounted(Builder $query): Builder
+    {
+        return $query->whereIn('status', ['submitted', 'approved']);
+    }
+
+    /**
+     * Pick one deterministic report per department from a collection (for dashboards and compliance grids).
+     * Preference: approved, then submitted, then returned, then draft; newest id wins ties.
+     *
+     * @param  Collection<int, DailyReport>  $reports
+     * @return Collection<string, DailyReport>
+     */
+    public static function representativeByDepartment($reports)
+    {
+        $rank = ['approved' => 4, 'submitted' => 3, 'returned' => 2, 'draft' => 1];
+
+        return $reports
+            ->groupBy('department')
+            ->map(fn ($group) => $group
+                ->sortByDesc(fn (self $r): array => [$rank[$r->status] ?? 0, (int) $r->id])
+                ->first());
     }
 
     public function scopeApproved(Builder $query): Builder

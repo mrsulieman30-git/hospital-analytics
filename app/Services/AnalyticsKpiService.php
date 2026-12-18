@@ -13,7 +13,7 @@ class AnalyticsKpiService
      */
     public function getMetricsForPeriod(string $startDate, string $endDate): array
     {
-        $rawReports = DailyReport::whereDate('report_date', '>=', Carbon::parse($startDate)->toDateString())
+        $rawReports = DailyReport::counted()->whereDate('report_date', '>=', Carbon::parse($startDate)->toDateString())
             ->whereDate('report_date', '<=', Carbon::parse($endDate)->toDateString())
             ->get();
 
@@ -291,7 +291,7 @@ class AnalyticsKpiService
         // Previous period bottleneck comparison for recurrence & trend direction (increasing / decreasing)
         $prevEndDate = Carbon::parse($startDate)->subDay()->toDateString();
         $prevStartDate = Carbon::parse($startDate)->subDays($daysCount)->toDateString();
-        $prevRecReports = DailyReport::where('department', 'reception')
+        $prevRecReports = DailyReport::counted()->where('department', 'reception')
             ->whereBetween('report_date', [$prevStartDate, $prevEndDate])
             ->get(['form_data']);
         $prevBottlenecks = [];
@@ -775,7 +775,7 @@ class AnalyticsKpiService
             $dates[] = $label;
 
             $reports = $consolidator->consolidateDayByDepartment(
-                DailyReport::whereDate('report_date', $d)->get()
+                DailyReport::counted()->whereDate('report_date', $d)->get()
             );
 
             // Footfall & Consultations (Reception)

@@ -584,7 +584,7 @@ class LmsLabReportParserService
         };
 
         // Query existing DailyReport records for laboratory within range & consolidate shifts per date
-        $rawLabReports = DailyReport::where('department', 'laboratory')
+        $rawLabReports = DailyReport::counted()->where('department', 'laboratory')
             ->whereDate('report_date', '>=', $startDate->toDateString())
             ->whereDate('report_date', '<=', $endDate->toDateString())
             ->orderBy('report_date')

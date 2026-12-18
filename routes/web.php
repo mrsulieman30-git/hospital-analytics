@@ -21,11 +21,15 @@ Route::get('/', function () {
 
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->name('login.post');
-Route::post('/quick-switch', [AuthController::class, 'quickSwitch'])->name('auth.quick-switch');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 // Authenticated Routes
 Route::middleware('auth')->group(function () {
+    // Account switcher: authenticated super admin only (enforced again in the controller)
+    Route::post('/quick-switch', [AuthController::class, 'quickSwitch'])
+        ->middleware('throttle:10,1')
+        ->name('auth.quick-switch');
+
     // Executive Analytics Center & Live Laboratory Market Chart
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/analytics/lab-tests-chart', [DashboardController::class, 'labTestChartData'])->name('analytics.lab-tests.chart');
