@@ -20,17 +20,15 @@ Route::get('/', function () {
 });
 
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login', [AuthController::class, 'login'])->name('login.post');
-Route::post('/quick-switch', [AuthController::class, 'quickSwitch'])->name('auth.quick-switch');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1')->name('login.post');
+Route::post('/quick-switch', [AuthController::class, 'quickSwitch'])->middleware('throttle:5,1')->name('auth.quick-switch');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 // Authenticated Routes
 Route::middleware('auth')->group(function () {
-    // Executive Analytics Center & Live Laboratory Market Chart
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/analytics/lab-tests-chart', [DashboardController::class, 'labTestChartData'])->name('analytics.lab-tests.chart');
 
-    // Department Daily Reports & Data Entry
     Route::prefix('reports')->name('reports.')->group(function () {
         Route::get('/', [DepartmentReportController::class, 'index'])->name('index');
         Route::get('/create', [DepartmentReportController::class, 'create'])->name('create');
@@ -55,7 +53,6 @@ Route::middleware('auth')->group(function () {
         Route::get('/{report}/download', [DepartmentReportController::class, 'download'])->name('download');
     });
 
-    // Standalone Laboratory Quality Control (QC) Register & Master Report (Separated from Daily Analytics)
     Route::prefix('laboratory/qc')->name('lab.qc.')->group(function () {
         Route::get('/', [LabQcController::class, 'index'])->name('index');
         Route::post('/preview-analysis', [LabQcController::class, 'previewAnalysis'])->name('preview-analysis');
@@ -68,13 +65,11 @@ Route::middleware('auth')->group(function () {
         Route::get('/{qcReport}/download', [LabQcController::class, 'download'])->name('download');
     });
 
-    // Laboratory Department Close-Match Search Console
     Route::prefix('laboratory/search')->name('lab.search.')->group(function () {
         Route::get('/', [LabSearchController::class, 'index'])->name('index');
         Route::get('/query', [LabSearchController::class, 'query'])->name('query');
     });
 
-    // Weekly Laboratory Inventory Checkup & Stock/Expiry Control
     Route::prefix('laboratory/inventory-checkup')->name('lab.inventory-checkup.')->group(function () {
         Route::get('/', [LabInventoryCheckupController::class, 'index'])->name('index');
         Route::post('/items', [LabInventoryCheckupController::class, 'storeItem'])->name('items.store');
@@ -87,25 +82,17 @@ Route::middleware('auth')->group(function () {
         Route::get('/{checkup}/download', [LabInventoryCheckupController::class, 'download'])->name('download');
     });
 
-    // Governance: Audit Trail Explorer
     Route::get('/audit-trail', [AuditTrailController::class, 'index'])->name('audit.index');
 
-    // Settings & Configuration
     Route::prefix('settings')->name('settings.')->group(function () {
-        // Hospital Branding Profile
         Route::get('/hospital', [HospitalSettingsController::class, 'edit'])->name('hospital.edit');
         Route::put('/hospital', [HospitalSettingsController::class, 'update'])->name('hospital.update');
-
-        // Programmable Form Builder & Cadence
         Route::get('/forms', [FormBuilderController::class, 'index'])->name('forms.index');
         Route::get('/forms/{department}/edit', [FormBuilderController::class, 'edit'])->name('forms.edit');
         Route::put('/forms/{department}', [FormBuilderController::class, 'update'])->name('forms.update');
-
-        // RBAC User Management
         Route::resource('users', UserManagementController::class)->except(['show']);
     });
 
-    // Standard Operating Procedures (SOPs) Portal
     Route::prefix('sops')->name('sops.')->group(function () {
         Route::get('/', [SopPortalController::class, 'index'])->name('index');
         Route::get('/create', [SopPortalController::class, 'create'])->name('create');
@@ -118,13 +105,11 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{sop}', [SopPortalController::class, 'destroy'])->name('destroy');
     });
 
-    // Super Admin Secret Toggle for SOP Portal & Aliases
     Route::match(['POST', 'PATCH'], '/superadmin/sops/toggle-portal', [SopPortalController::class, 'togglePortal'])->name('superadmin.sops.toggle');
     Route::match(['POST', 'PATCH'], '/superadmin/sops/toggle', [SopPortalController::class, 'togglePortal']);
     Route::match(['POST', 'PATCH'], '/superadmin/sops/{sop}/toggle-download', [SopPortalController::class, 'toggleDownload'])->name('superadmin.sops.download.toggle');
     Route::delete('/superadmin/sops/{sop}', [SopPortalController::class, 'destroy'])->name('superadmin.sops.destroy');
 
-    // Secret Super Admin DeepSeek AI Agent (Strictly invisible to other roles)
     Route::prefix('superadmin/deepseek')->name('superadmin.deepseek.')->group(function () {
         Route::get('/', [SuperAdminAiController::class, 'index'])->name('index');
         Route::post('/analyze', [SuperAdminAiController::class, 'analyze'])->name('analyze');

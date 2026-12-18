@@ -21,7 +21,6 @@ class UserManagementController extends Controller
             abort(403);
         }
 
-        // Stealth superadmin is strictly filtered out for non-stealth users
         $users = User::visibleTo($viewer)->orderBy('name')->paginate(20);
         $hospital = HospitalSetting::current();
 
@@ -51,7 +50,7 @@ class UserManagementController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', 'min:8'],
             'role' => ['required', 'in:admin,analytics_officer,department_supervisor,data_entry'],
             'department' => ['nullable', 'string'],
         ]);
@@ -84,7 +83,6 @@ class UserManagementController extends Controller
             abort(403);
         }
 
-        // Prevent non-stealth admin from touching stealth account
         if ($user->is_stealth && ! $viewer->isStealthSuperAdmin()) {
             abort(404);
         }
@@ -102,7 +100,6 @@ class UserManagementController extends Controller
             abort(403);
         }
 
-        // Prevent non-stealth admin from touching stealth account
         if ($user->is_stealth && ! $viewer->isStealthSuperAdmin()) {
             abort(404);
         }
@@ -112,7 +109,7 @@ class UserManagementController extends Controller
             'email' => ['required', 'email', "unique:users,email,{$user->id}"],
             'role' => ['required', 'in:admin,analytics_officer,department_supervisor,data_entry'],
             'department' => ['nullable', 'string'],
-            'password' => ['nullable', 'string', 'min:6'],
+            'password' => ['nullable', 'string', 'min:8'],
         ]);
 
         $updateData = [
@@ -145,7 +142,6 @@ class UserManagementController extends Controller
             abort(403);
         }
 
-        // Cannot delete stealth super admin or yourself
         if ($user->is_stealth || $user->id === $viewer->id) {
             abort(403, 'This account cannot be deleted.');
         }
