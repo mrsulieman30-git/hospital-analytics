@@ -41,9 +41,12 @@ class AuthController extends Controller
 
     /**
      * 1-Click Fast Switch for testing different roles quickly.
+     * SECURITY: passwordless login. Only available in the local environment.
      */
     public function quickSwitch(Request $request): RedirectResponse
     {
+        abort_unless(app()->environment('local'), 404);
+
         $email = $request->input('email');
         $user = User::where('email', $email)->first();
 
