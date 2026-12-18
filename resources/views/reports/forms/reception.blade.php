@@ -557,7 +557,7 @@ function receptionReportForm() {
     </x-reports.minimal-top-bar>
 
     {{-- Hidden Form --}}
-    <form id="rec-submit-form" autocomplete="off" data-report-id="{{ $report?->id ?? '' }}" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="rec-submit-form" autocomplete="off" data-report-id="{{ $report?->id ?? '' }}" data-report-version="{{ $report?->exists ? (int) $report->updated_at?->getTimestamp() : '' }}" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 

@@ -14,7 +14,7 @@ class CrossDepartmentAuditService
     public function runAuditForDate(string $date): array
     {
         $normalizedDate = Carbon::parse($date)->toDateString();
-        $allDayReports = DailyReport::whereDate('report_date', $normalizedDate)->orderBy('id')->get();
+        $allDayReports = DailyReport::counted()->whereDate('report_date', $normalizedDate)->orderBy('id')->get();
         $reports = app(ShiftConsolidationService::class)->consolidateDayByDepartment($allDayReports);
 
         $check1 = $this->checkInpatientCensusBalance($reports->get('inpatient'));
@@ -99,7 +99,7 @@ class CrossDepartmentAuditService
         $prevDate = $normalizedDate ? Carbon::parse($normalizedDate)->subDay()->toDateString() : null;
         $yesterdayIpdReport = $prevDate
             ? app(ShiftConsolidationService::class)->consolidateDayGroup(
-                DailyReport::where('department', 'inpatient')->whereDate('report_date', $prevDate)->get(),
+                DailyReport::counted()->where('department', 'inpatient')->whereDate('report_date', $prevDate)->get(),
                 'inpatient'
             )
             : null;
@@ -472,7 +472,7 @@ class CrossDepartmentAuditService
         $targetDate = Carbon::parse($date);
         $startDate = $targetDate->copy()->subDays(6)->toDateString();
 
-        $recentReports = DailyReport::whereIn('department', ['pharmacy', 'laboratory'])
+        $recentReports = DailyReport::counted()->whereIn('department', ['pharmacy', 'laboratory'])
             ->whereBetween('report_date', [$startDate, $date])
             ->orderBy('report_date')
             ->get();

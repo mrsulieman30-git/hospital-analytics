@@ -695,13 +695,30 @@ class HospitalAnalyticsPlatformTest extends TestCase
             fn (string $d): bool => mb_strtolower($d) === 'acetic acid treatment'
         ));
 
-        // 2. Submitting a pharmacy report also auto-merges any new inventory drugs into DepartmentForm
+        // 2a. Saving only a DRAFT must not touch the shared catalogs
+        $this->actingAs($pharmacyUser)->post(route('reports.store'), [
+            'department' => 'pharmacy',
+            'form_code' => 'ANL-PHM-01',
+            'report_date' => '2026-11-27',
+            'shift' => 'Morning',
+            'status' => 'draft',
+            'form_data' => [
+                'section_a' => ['total_served_rx' => 10, 'total_unserved_patients' => 1],
+                'section_e_inventory' => [
+                    'out_of_stock_drugs' => ['Half Typed Drug'],
+                ],
+            ],
+        ])->assertRedirect();
+        $pharmacyForm->refresh();
+        $this->assertNotContains('Half Typed Drug', $pharmacyForm->dropdown_options['stockout_drugs']);
+
+        // 2b. Submitting a pharmacy report auto-merges any new inventory drugs into DepartmentForm
         $this->actingAs($pharmacyUser)->post(route('reports.store'), [
             'department' => 'pharmacy',
             'form_code' => 'ANL-PHM-01',
             'report_date' => '2026-11-28',
             'shift' => 'Morning',
-            'status' => 'draft',
+            'status' => 'submitted',
             'form_data' => [
                 'section_a' => ['total_served_rx' => 10, 'total_unserved_patients' => 1],
                 'section_e_inventory' => [
@@ -2325,8 +2342,20 @@ class HospitalAnalyticsPlatformTest extends TestCase
                 ->assertDontSee('Preview &amp; Submit', false);
         }
 
-        // 2. Always-on autosave creates a server draft and returns report_id + edit/update URLs
+        // 2a. Opening a form (no user changes) never creates a server report
+        $untouched = $this->actingAs($admin)->postJson(route('reports.autosave'), [
+            'department' => 'laboratory',
+            'form_code' => 'ANL-LAB-04',
+            'report_date' => $today,
+            'shift' => '24-Hour Daily Summary',
+            'form_data' => ['section_a_volume' => ['opd_patients' => 0]],
+        ]);
+        $untouched->assertOk()->assertJsonPath('ok', true)->assertJsonPath('skipped', 'no_changes');
+        $this->assertSame(0, DailyReport::where('department', 'laboratory')->whereDate('report_date', $today)->count());
+
+        // 2. Autosave with real user changes creates a server draft and returns report_id + edit/update URLs
         $firstSave = $this->actingAs($admin)->postJson(route('reports.autosave'), [
+            'has_user_changes' => true,
             'department' => 'laboratory',
             'form_code' => 'ANL-LAB-04',
             'report_date' => $today,
@@ -3074,9 +3103,10 @@ class HospitalAnalyticsPlatformTest extends TestCase
             ->assertOk()
             ->assertJsonPath('success', true);
 
-        // 3. Server autosave syncs custom typed Lab Operations values into DepartmentForm for future selection
+        // 3. Submitting the report syncs custom typed Lab Operations values into DepartmentForm for future selection (autosave never does)
         $this->actingAs($labUser)
-            ->postJson(route('reports.autosave'), [
+            ->post(route('reports.store'), [
+                'status' => 'submitted',
                 'department' => 'laboratory',
                 'report_date' => $targetDate,
                 'shift' => '24-Hour Daily Summary',
@@ -3107,8 +3137,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
                     ],
                 ],
             ])
-            ->assertOk()
-            ->assertJsonPath('ok', true);
+            ->assertRedirect();
 
         $labForm = DepartmentForm::forSlug('laboratory')->fresh();
         $opts = $labForm->dropdown_options ?? [];
@@ -3157,9 +3186,29 @@ class HospitalAnalyticsPlatformTest extends TestCase
         $expiredDate = Carbon::today()->subDays(5)->toDateString();
         $healthyDate = Carbon::today()->addMonths(6)->toDateString();
 
-        // 1. Adding supply in Lab Section G automatically adds it to the Weekly Inventory Checklist
+        // 0. A draft autosave of the same data must NOT create inventory items
         $this->actingAs($labUser)
             ->postJson(route('reports.autosave'), [
+                'has_user_changes' => true,
+                'department' => 'laboratory',
+                'report_date' => Carbon::today()->subDay()->toDateString(),
+                'shift' => '24-Hour Daily Summary',
+                'form_code' => 'ANL-LAB-04',
+                'form_data' => [
+                    'section_g_inventory_supplies' => [
+                        'received_items' => [
+                            ['item_name' => 'Half Typed Reag', 'lot_number' => 'X1', 'expiry_date' => $expiringSoonDate, 'qty_received' => 3],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk();
+        $this->assertNull(LabInventoryItem::where('item_name', 'Half Typed Reag')->first());
+
+        // 1. Submitting supply in Lab Section G automatically adds it to the Weekly Inventory Checklist (autosaved drafts do not)
+        $this->actingAs($labUser)
+            ->post(route('reports.store'), [
+                'status' => 'submitted',
                 'department' => 'laboratory',
                 'report_date' => Carbon::today()->toDateString(),
                 'shift' => '24-Hour Daily Summary',
@@ -3181,7 +3230,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
                     ],
                 ],
             ])
-            ->assertOk();
+            ->assertRedirect();
 
         $diluentItem = LabInventoryItem::where('item_name', 'Mindray BC-5000 Diluent')->first();
         $this->assertNotNull($diluentItem);
@@ -3436,9 +3485,10 @@ class HospitalAnalyticsPlatformTest extends TestCase
 
         $today = Carbon::today()->toDateString();
 
-        // 1. Logging a NIL item in Lab Section D automatically creates a WAITING order on the supply list
+        // 1. Submitting a NIL item in Lab Section D automatically creates a WAITING order on the supply list
         $this->actingAs($labUser)
-            ->postJson(route('reports.autosave'), [
+            ->post(route('reports.store'), [
+                'status' => 'submitted',
                 'department' => 'laboratory',
                 'report_date' => $today,
                 'shift' => '24-Hour Daily Summary',
@@ -3457,7 +3507,7 @@ class HospitalAnalyticsPlatformTest extends TestCase
                     ],
                 ],
             ])
-            ->assertOk();
+            ->assertRedirect();
 
         $order = LabInventorySupplyOrder::where('item_name', 'Troponin I Rapid Kit')->first();
         $this->assertNotNull($order);

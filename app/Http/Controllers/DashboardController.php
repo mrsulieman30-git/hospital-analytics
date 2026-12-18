@@ -78,7 +78,7 @@ class DashboardController extends Controller
         if ($isRestricted && $userDepartmentSlug) {
             $submissionsQuery->where('department', $userDepartmentSlug);
         }
-        $dailySubmissions = $submissionsQuery->get()->keyBy('department');
+        $dailySubmissions = DailyReport::representativeByDepartment($submissionsQuery->get());
 
         // Department-specific workflow items for restricted staff
         $todayDeptReport = null;

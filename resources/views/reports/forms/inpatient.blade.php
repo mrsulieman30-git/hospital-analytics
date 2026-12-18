@@ -866,7 +866,7 @@ function inpatientReportForm() {
     </x-reports.minimal-top-bar>
 
     {{-- Hidden Submit Form (All Section C fields explicitly default to 0) --}}
-    <form id="ipd-submit-form" autocomplete="off" data-report-id="{{ $report?->id ?? '' }}" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
+    <form id="ipd-submit-form" autocomplete="off" data-report-id="{{ $report?->id ?? '' }}" data-report-version="{{ $report?->exists ? (int) $report->updated_at?->getTimestamp() : '' }}" action="{{ $mode === 'edit' ? route('reports.update', $report) : route('reports.store') }}" method="POST">
         @csrf
         @if($mode === 'edit') @method('PUT') @endif
 
