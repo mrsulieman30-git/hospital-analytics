@@ -11,7 +11,6 @@
     <title>{{ $hospital->hospital_name ?? 'Kaafi Hospitals' }} — Sign In</title>
     <link rel="icon" type="image/png" href="{{ asset($logoRel) }}">
 
-    <!-- Immediate Theme Sync (Optional Light / Dark Mode) -->
     <script>
         try {
             if (localStorage.getItem('hospital_theme') === 'dark') {
@@ -22,7 +21,6 @@
         } catch (_) {}
     </script>
 
-    <!-- Solid Brand Colors Inherited from Hospital Logo Settings -->
     <style>
         :root {
             --color-primary: {{ $hospital->primary_color ?? '#124E78' }};
@@ -84,7 +82,6 @@
       x-data="solidBrandLogin()"
       x-init="initLogin()">
 
-    <!-- MOBILE BACKGROUND LARGE LOGO (Visible only behind login on mobile screens) -->
     <div id="mobile-bg-logo"
          class="fixed inset-0 flex items-center justify-center pointer-events-none lg:hidden z-0 overflow-hidden px-4">
         <img src="{{ asset($logoRel) }}?v=2"
@@ -92,7 +89,6 @@
              class="w-[90vw] max-w-[440px] h-auto object-contain opacity-[0.16] select-none">
     </div>
 
-    <!-- TOP BAR: Hospital Label & Optional Light / Dark Mode Switch -->
     <header class="relative z-20 w-full px-5 py-3 sm:px-8 flex items-center justify-between shrink-0">
         <div class="flex items-center gap-2 text-xs font-bold tracking-wide uppercase"
              style="color: var(--color-primary);">
@@ -101,7 +97,6 @@
         </div>
 
         <div class="flex items-center gap-2">
-            <!-- Single Opposite-Language Flag Switcher -->
             <button type="button"
                     @click="$store.app.setLocale($store.app.locale === 'en' ? 'so' : 'en')"
                     class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer"
@@ -145,15 +140,12 @@
         </div>
     </header>
 
-    <!-- MAIN SOLID SPLIT LOGIN CONTAINER -->
     <main class="relative z-10 flex-1 flex items-center justify-center px-4 py-2 min-h-0">
         <div id="solid-login-card"
              class="login-card-solid relative w-full max-w-[900px] rounded-2xl shadow-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
 
-            <!-- Solid Accent Top Strip Inherited from Logo -->
             <div class="lg:col-span-12 h-1.5 w-full" style="background-color: var(--color-accent);"></div>
 
-            <!-- DESKTOP LEFT PANEL: Solid Brand Primary Background + Full-Fill Large Logo -->
             <div id="desktop-large-logo-panel"
                  class="hidden lg:flex lg:col-span-6 flex-col items-center justify-center text-center p-8 text-white"
                  style="background-color: var(--color-primary);">
@@ -181,7 +173,6 @@
                 @endif
             </div>
 
-            <!-- FORM PANEL: Solid Surface + Brand Inherited Buttons/Accents -->
             <div class="lg:col-span-6 p-6 sm:p-10 flex flex-col justify-center">
                 <div class="mb-6">
                     <span class="inline-block px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider text-white mb-2"
@@ -274,7 +265,7 @@
                             <span>Remember me</span>
                         </label>
                         <button type="button"
-                                @click="fillAdmin()"
+                                @click="forgotPassword()"
                                 class="font-bold hover:underline cursor-pointer"
                                 style="color: var(--color-primary);">
                             Forgot password?
@@ -296,12 +287,10 @@
         </div>
     </main>
 
-    <!-- FOOTER -->
     <footer class="relative z-20 w-full px-4 py-2.5 text-center text-[10px] text-slate-500 dark:text-slate-400 font-mono shrink-0">
         {{ $hospital->hospital_name ?? 'Kaafi Hospitals' }} &bull; Developed by SEHTECH Healthcare Solutions (Mohammad Sulieman)
     </footer>
 
-    <!-- Custom Red Highlighted Cursor Halo -->
     <div id="kaafi-red-cursor-halo" class="kaafi-red-cursor-halo" aria-hidden="true"></div>
 
     <script>
@@ -338,11 +327,8 @@
                     }
                 },
 
-                fillAdmin() {
-                    const emailEl = document.getElementById('email');
-                    const passEl = document.getElementById('password');
-                    if (emailEl) emailEl.value = 'muse@kaafihospitals.org';
-                    if (passEl) passEl.value = '11111111';
+                forgotPassword() {
+                    alert('Please contact your system administrator to reset your password.');
                 }
             };
         }
